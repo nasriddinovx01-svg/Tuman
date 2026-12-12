@@ -17,13 +17,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Maʼlumotni olish (METAR avtomatik + Open-Meteo + SYNOP)
+      - name: Maʼlumotni olish (METAR + Open-Meteo + SYNOP)
         run: |
           mkdir -p data
           python scripts/fetch_fog.py
+      - name: Aniqlik hisoboti (model va METAR fakti)
+        continue-on-error: true
+        run: |
+          [ -f data/verify.csv ] && python scripts/fetch_fog.py report || echo "verify.csv hali yoʻq"
       - name: Commit
         run: |
           git config user.name "fog-bot"
           git config user.email "fog-bot@users.noreply.github.com"
-          git add data/fog.json data/model.json data/synop.json
+          git add -A data
           git diff --cached --quiet || (git commit -m "fog: $(date -u +%H:%M)Z" && git pull --rebase --autostash && git push)
