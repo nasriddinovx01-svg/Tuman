@@ -78,7 +78,7 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:16px;max-width:34
 <label><input type="radio" name="m" value="live" checked> Jonli · oxirgi 2 soat</label>
 <label><input type="radio" name="m" value="fc"> Prognoz · keyingi 12 soat</label>
 <div class="sub" style="margin-top:8px">Hudud</div><select id="dr"></select>
-<div class="sub" id="ds">Video ovozsiz. Brauzer MP4 yozmasa, WebM saqlanadi.</div>
+<div class="sub" id="ds">Video ovozsiz. Brauzer MP4 yozmasa, WebM saqlanadi.</div><div id="dres"></div>
 <div class="row"><button class="btn" id="dx">Yopish</button><button class="btn d" id="dgo">Yuklash</button></div></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 
@@ -247,7 +247,7 @@ let tq;$('#q').oninput=e=>{clearTimeout(tq);const q=e.target.value.trim(),R=$('#
 $('#dl').onclick=()=>$('#dg').showModal();$('#dx').onclick=()=>$('#dg').close();
 const LG=new Image();LG.onerror=()=>{LG.onerror=null;LG.src=LOGO};LG.src=/^https?:/.test(location.protocol)?'logo.png':LOGO;
 $('#dr').innerHTML='<option value="all">Butun Oʻzbekiston · tuman joyiga yaqinlashtirib</option><option value="full">Butun Oʻzbekiston · toʻliq xarita</option><option value="tahlil">Viloyatma-viloyat (ketma-ket)</option>'+RF.map((r,i)=>`<option value="${i}">${esc(nm(r))}</option>`).join('');
-$('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;
+$('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres').innerHTML='';
  try{
  const live=document.querySelector('[name=m]:checked').value==='live',a=live?0:LN-1,b=live?LN-1:frames.length-1,sv=$('#dr').value;
  if(!window.MediaRecorder){ds.textContent='Bu brauzer video yozishni qoʻllamaydi.';return}
@@ -307,8 +307,13 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;
   for(let i=a;i<=b;i++){draw(SS[si],i);ds.textContent='Yozilmoqda… '+Math.round(++n/tot*100)+'%';await sleep(i===b?1200:500)}}
  rc.stop();await done;rc=null;
  const mp=mt.includes('mp4'),nmz=sv==='all'?'':sv==='full'?'_toliq':sv==='tahlil'?'_viloyatlar':'_'+(nm(RF[+sv]).toLowerCase().replace(/[^a-z0-9]+/g,'')||'viloyat'+sv),
-  u=URL.createObjectURL(new Blob(ch,{type:mt||'video/webm'})),l=document.createElement('a');l.href=u;l.download='tuman_'+(live?'jonli':'prognoz')+nmz+(mp?'.mp4':'.webm');document.body.appendChild(l);l.click();setTimeout(()=>{l.remove();URL.revokeObjectURL(u)},60000);
-  ds.textContent=mp?'Tayyor (MP4).':'Tayyor (WebM: brauzer MP4 yozmaydi).'
+  bl=new Blob(ch,{type:mt||'video/webm'}),fn='tuman_'+(live?'jonli':'prognoz')+nmz+(mp?'.mp4':'.webm'),u=URL.createObjectURL(bl);
+  /* brauzerlar uzoq kutishdan keyingi avtomatik yuklashni bloklaydi: saqlash tugmasi foydalanuvchi bosganda ishlaydi */
+  const R=$('#dres'),A=document.createElement('a');A.href=u;A.download=fn;A.textContent='⬇ Saqlash ('+(bl.size/1048576).toFixed(1)+' MB)';A.className='btn d';A.style.cssText='display:block;text-align:center;text-decoration:none;margin-top:8px;padding:12px';R.appendChild(A);
+  try{const fl_=new File([bl],fn,{type:bl.type});if(navigator.canShare&&navigator.canShare({files:[fl_]})){const B=document.createElement('button');B.className='btn';B.style.cssText='display:block;width:100%;margin-top:6px';B.textContent='Ulashish / Fayllarga saqlash';B.onclick=()=>navigator.share({files:[fl_],title:fn}).catch(()=>{});R.appendChild(B)}}catch(_){}
+  const V=document.createElement('video');V.src=u;V.controls=true;V.muted=true;V.playsInline=true;V.style.cssText='width:100%;margin-top:8px;border-radius:10px';R.appendChild(V);
+  A.click();
+  ds.textContent=mp?'Tayyor (MP4). Yuklanmasa, "Saqlash" tugmasini bosing.':'Tayyor (WebM). Yuklanmasa, "Saqlash" tugmasini bosing.'
  }catch(e){console.error(e);try{rc&&rc.state!=='inactive'&&rc.stop()}catch(_){}ds.textContent='Xatolik: '+(e&&e.message||e)}
  finally{go.disabled=false}};
 setFrame(LN-1);const my=++tok;if(await seq(0,LN-1,700,my))zoom();
