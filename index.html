@@ -296,16 +296,26 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
   AP.forEach(o=>{const[x,y]=o.p,n=cd(o.m),v=vf(o.m.vis),c=AC(o.m.vis);g.textAlign='center';g.font='30px sans-serif';g.lineWidth=4;g.strokeStyle='#fff';g.strokeText('✈\uFE0E',x,y+8);g.fillStyle=c;g.fillText('✈\uFE0E',x,y+8);
    g.font='bold 14px sans-serif';const nw=g.measureText(n).width,vw=g.measureText(v).width+12,w=nw+vw+14,px=x-w/2,py=y+16;g.fillStyle='rgba(255,255,255,.95)';g.strokeStyle=c;g.lineWidth=2;rr(px,py,w,20,10);g.fill();g.stroke();
    g.fillStyle=c;rr(px+w-vw,py,vw,20,[0,10,10,0]);g.fill();g.textAlign='left';g.fillStyle='#1e293b';g.fillText(n,px+7,py+15);g.fillStyle='#fff';g.fillText(v,px+w-vw+6,py+15)});
-  g.restore();
-  const lx=100;if(LG.complete&&LG.naturalWidth){g.save();g.beginPath();g.arc(62,48,32,0,7);g.clip();g.drawImage(LG,30,16,64,64);g.restore()}g.fillStyle='#1e293b';g.font='bold 44px sans-serif';g.textAlign='left';
+  g.restore();head(f,i,r,tag)};
+ const head=(f,i,r,tag)=>{const lx=100;if(LG.complete&&LG.naturalWidth){g.save();g.beginPath();g.arc(62,48,32,0,7);g.clip();g.drawImage(LG,30,16,64,64);g.restore()}g.fillStyle='#1e293b';g.font='bold 44px sans-serif';g.textAlign='left';
   g.fillText('Tuman · '+(i<LN?'Jonli':'Prognoz')+(r==null?(tag?' · '+tag:''):' · '+nm(RF[r])),lx,64);g.textAlign='right';g.fillText(hm(f.t)+' ('+utc(f.t)+' UTC)',W-36,64);
   g.font='20px sans-serif';g.textAlign='left';[1,2,3].forEach((c,q)=>{g.fillStyle=COL[c];g.fillRect(36+q*280,H-40,32,22);g.fillStyle='#1e293b';g.fillText(NM[c],78+q*280,H-22)});g.textAlign='right';g.fillText('Meteo Kuzatuv',W-36,H-22);g.textAlign='left'};
  const lerp=(p,q,t)=>p+(q-p)*t,ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2,mix=(A,B,t)=>({a:lerp(A.a,B.a,t),s:Math.exp(lerp(Math.log(A.s),Math.log(B.s),t)),x:lerp(A.x,B.x,t),y:lerp(A.y,B.y,t)});
+const OX=7.3e6,OY=5e6,tp={},frm=()=>new Promise(r=>{let d=0;const f=()=>{d||(d=1,r())};requestAnimationFrame(f);setTimeout(f,40)});
+ const mkP=(WL,sel)=>{const P=new Path2D();WL.forEach((wp,j)=>{if(sel&&!sel(j))return;wp.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>q?P.lineTo(x-OX,y-OY):P.moveTo(x-OX,y-OY));P.closePath()}))});return P};
+ const getTP=i=>tp[i]||(tp[i]={F:[1,2,3].map(c=>mkP(WD,j=>cls(frames[i].d[j])===c)),B:mkP(WD),R:mkP(WR)});
+ /* oʻtish kadri: yozuvlarsiz, Path2D va matritsa bilan juda tez chiziladi, shuning uchun harakat tekis */
+ const drawT=(V,i,tag)=>{const f=frames[i],T=getTP(i),c=Math.cos(V.a),sn=Math.sin(V.a),cu=V.x*c-V.y*sn,cw=V.x*sn+V.y*c,A=V.s*c,B=-V.s*sn,C=-V.s*sn,Dd=-V.s*c,e0=W/2-V.s*cu,f0=MY+V.s*cw;
+  g.setTransform(1,0,0,1,0,0);g.fillStyle='#e6ebf2';g.fillRect(0,0,W,H);g.save();g.beginPath();g.rect(0,HD,W,MH);g.clip();g.fillStyle='#d3c59f';g.fillRect(0,HD,W,MH);
+  g.setTransform(A,B,C,Dd,e0+A*OX+C*OY,f0+B*OX+Dd*OY);[1,2,3].forEach((k,q)=>{g.fillStyle=COL[k];g.fill(T.F[q],'evenodd')});
+  g.lineJoin='round';g.strokeStyle='#8a7752';g.lineWidth=.8/V.s;g.stroke(T.B);g.strokeStyle='#5e4d30';g.lineWidth=2/V.s;g.stroke(T.R);
+  g.setTransform(1,0,0,1,0,0);g.restore();head(f,i,null,tag)};
  const mt=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'',SS=SG.map(s=>build(s.V,s.r,s.tag));go.disabled=true;
- rc=new MediaRecorder(cv.captureStream(10),mt?{mimeType:mt,videoBitsPerSecond:8e6}:{});const ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
+ rc=new MediaRecorder(cv.captureStream(30),mt?{mimeType:mt,videoBitsPerSecond:8e6}:{});const ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
  draw(SS[0],a);rc.start();let n=0;const tot=SS.length*(b-a+1);
  for(let si=0;si<SS.length;si++){
-  if(si>0&&SG[si].smooth){for(let q=1;q<=12;q++){draw(build(mix(SG[si-1].V,SG[si].V,ease(q/12)),null,SG[si].tag),b);await sleep(100)}}
+  if(si>0&&SG[si].smooth){const V1=SG[si-1].V,V2=SG[si].V,T0=performance.now(),DU=2400;ds.textContent='Oʻtish…';
+   for(;;){const t=Math.min(1,(performance.now()-T0)/DU),e=t*t*t*(t*(6*t-15)+10);drawT(mix(V1,V2,e),b,SG[si].tag);if(t>=1)break;await frm()}}
   for(let i=a;i<=b;i++){draw(SS[si],i);ds.textContent='Yozilmoqda… '+Math.round(++n/tot*100)+'%';await sleep(i===b?1200:500)}}
  rc.stop();await done;rc=null;
  const mp=mt.includes('mp4'),nmz=sv==='all'?'':sv==='full'?'_toliq':sv==='tahlil'?'_viloyatlar':'_'+(nm(RF[+sv]).toLowerCase().replace(/[^a-z0-9]+/g,'')||'viloyat'+sv),
