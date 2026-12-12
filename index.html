@@ -216,10 +216,17 @@ function zoom(){const b=L.latLngBounds();lays.forEach((l,j)=>{if(cls(frames[LN-1
 $('#play').onclick=async()=>{const my=++tok;fl=null;$('#ac').hidden=true;if(!(await seq(LN-1,frames.length-1,600,my)))return};
 const chips=$('#chips');['Butun Oʻzbekiston',...RF.map(nm)].forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';
  b.onclick=()=>{fl=i?i-1:null;[...chips.children].forEach(c=>c.className='');b.className='on';setFrame(k);fl==null?all():map.fitBounds(rl[fl].getBounds().pad(.1))};chips.appendChild(b)});
+/* tuman bor tumanlarni ixcham guruhlarga ajratadi (gʻarbdan sharqqa): har guruh kadrda yirik va aniq koʻrinadi */
+const clus=J=>{let C=J.map(j=>{const b=lays[j].getBounds();return{J:[j],w:b.getWest(),e:b.getEast(),s:b.getSouth(),n:b.getNorth()}}),ML=4.5,MA=2.6;
+ const ok=(p,q)=>Math.max(p.e,q.e)-Math.min(p.w,q.w)<=ML&&Math.max(p.n,q.n)-Math.min(p.s,q.s)<=MA,d=(p,q)=>Math.hypot((p.w+p.e-q.w-q.e)/2,(p.s+p.n-q.s-q.n)/2);
+ for(;;){let bs=null;for(let i=0;i<C.length;i++)for(let k=i+1;k<C.length;k++)if(ok(C[i],C[k])){const x=d(C[i],C[k]);if(!bs||x<bs[0])bs=[x,i,k]}
+  if(bs){const p=C[bs[1]],q=C[bs[2]];C=C.filter((_,i)=>i!==bs[1]&&i!==bs[2]);C.push({J:[...p.J,...q.J],w:Math.min(p.w,q.w),e:Math.max(p.e,q.e),s:Math.min(p.s,q.s),n:Math.max(p.n,q.n)});continue}
+  if(C.length>5){ML*=1.25;MA*=1.25;continue}break}
+ return C.sort((p,q)=>p.w+p.e-q.w-q.e).map(c=>c.J)};
+const regTag=J=>{const c={};J.forEach(j=>{if(reg[j]>=0)c[reg[j]]=(c[reg[j]]||0)+1});return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([r])=>nm(RF[+r])).join(', ')};
 $('#an').onclick=async()=>{const my=++tok;fl=null;$('#ac').hidden=true;all();setFrame(LN-1);await sleep(1500);
  const fj=lays.map((_,j)=>j).filter(j=>frames.some(f=>cls(f.d[j])>=1));
- if(fj.length){const lo=fj.map(j=>cens[j][0]),la=fj.map(j=>cens[j][1]),wJ=fj.filter(j=>cens[j][0]<63.5),eJ=fj.filter(j=>cens[j][0]>=63.5),
-  far=Math.max(...lo)-Math.min(...lo)>7||Math.max(...la)-Math.min(...la)>4.5,GR=wJ.length&&eJ.length&&far?[wJ,eJ]:[fj];
+ if(fj.length){const GR=clus(fj);
   for(const G of GR){if(tok!==my)return;const b=L.latLngBounds();G.forEach(j=>b.extend(lays[j].getBounds()));const c=b.getCenter(),hh=Math.max((b.getNorth()-b.getSouth())/2,1.1),hw=Math.max((b.getEast()-b.getWest())/2,1.8),
    B=L.latLngBounds([c.lat-hh,c.lng-hw],[c.lat+hh,c.lng+hw]).pad(.3);
    [...chips.children].forEach(x=>x.className='');map.flyToBounds(B,{duration:1.2});await sleep(1500);if(tok!==my)return;
@@ -261,15 +268,12 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;
  let SG=[];
  if(sv==='tahlil'){RF.forEach((_,r)=>{if(fogJ.some(j=>reg[j]===r))SG.push({r,V:fit([WR[r]],false,0)})})}
  else if(sv==='full'||(sv==='all'&&!fogJ.length)){SG=[{r:null,V:fit(WD,true,0)}]}
- else if(sv==='all'){const lo=fogJ.map(j=>cens[j][0]),la=fogJ.map(j=>cens[j][1]),wJ=fogJ.filter(j=>cens[j][0]<WS),eJ=fogJ.filter(j=>cens[j][0]>=WS),
-   far=Math.max(...lo)-Math.min(...lo)>7||Math.max(...la)-Math.min(...la)>4.5;
-  if(wJ.length&&eJ.length&&far)SG=[{r:null,tag:'Gʻarbiy hudud',V:fit(wJ.map(j=>WD[j]),true,.35)},{r:null,tag:'Sharqiy hudud',V:fit(eJ.map(j=>WD[j]),true,.35),smooth:true}];
-  else SG=[{r:null,V:fit(fogJ.map(j=>WD[j]),true,.35)}]}
+ else if(sv==='all'){SG=clus(fogJ).map((J,q)=>({r:null,tag:regTag(J),V:fit(J.map(j=>WD[j]),false,.3),smooth:q>0}))}
  else{const r=+sv;if(!RF[r]){ds.textContent='Viloyat topilmadi.';return}SG=[{r,V:fit([WR[r]],false,0)}]}
  if(!SG.length){ds.textContent='Bu davrda tuman kuzatilmadi.';return}
  const build=(V,r,tag)=>{const c=Math.cos(V.a),sn=Math.sin(V.a),cu=V.x*c-V.y*sn,cw=V.x*sn+V.y*c,
    Pw=([x,y])=>{const u=x*c-y*sn,v=x*sn+y*c;return[W/2+(u-cu)*V.s,MY-(v-cw)*V.s]},pth=wp=>wp.map(pl=>pl.map(rg=>rg.map(Pw))),
-   fs=Math.round(Math.min(18,Math.max(13,13*Math.pow(V.s/.0012,.35)))),D=[];
+   fs=Math.round(Math.min(20,Math.max(13,13*Math.pow(V.s/.0012,.5)))),D=[];
   for(let j=0;j<DF.length;j++){if(r!=null&&reg[j]!==r)continue;const pp=pth(WD[j]);let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;pp.forEach(pl=>pl[0].forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}));
    if(x1<0||x0>W||y1<TOP||y0>BOT)continue;D.push({j,pp,cx:(x0+x1)/2,cy:(y0+y1)/2,w:x1-x0,h:y1-y0,t:nm(DF[j]),mn:Math.min(...rng.map(f=>f.d[j]))})}
   const RB=RF.map((_,q)=>q).filter(q=>r==null||q===r).map(q=>pth(WR[q])),
