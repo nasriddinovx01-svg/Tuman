@@ -30,8 +30,8 @@ code{display:block;font-size:11px;word-break:break-all;background:#e7ecf2;border
 #tl .c{flex:1;position:relative;padding-bottom:16px}#tl input{width:100%;accent-color:var(--ink)}
 #tl small{position:absolute;bottom:0;font-size:11px;color:var(--sub)}
 .ap{white-space:nowrap;text-align:center;transform:translate(-50%,-18px);cursor:pointer;pointer-events:auto;-webkit-tap-highlight-color:transparent;--c:#2fa36b}.ap:active{transform:translate(-50%,-18px) scale(.94)}
-.ap b{display:block;font-size:26px;line-height:1;color:var(--c);-webkit-text-stroke:.7px #fff;text-shadow:0 0 3px #fff,0 0 3px #fff,0 1px 3px rgba(0,0,0,.35)}
-.ap .al{display:inline-flex;align-items:center;gap:4px;margin-top:1px;padding-left:6px;border-radius:9px;background:rgba(255,255,255,.94);border:1.5px solid var(--c);box-shadow:0 1px 4px rgba(0,0,0,.25);font-size:10px;line-height:15px;font-weight:700;color:#1e293b;overflow:hidden}.ap .al em{font-style:normal;background:var(--c);color:#fff;padding:0 6px}
+.ap b{display:block;font-size:22px;line-height:1;color:var(--c);-webkit-text-stroke:.7px #fff;text-shadow:0 0 3px #fff,0 0 3px #fff,0 1px 3px rgba(0,0,0,.35)}
+.ap .al{display:inline-flex;align-items:center;gap:4px;margin-top:1px;padding-left:6px;border-radius:9px;background:rgba(255,255,255,.94);border:1.5px solid var(--c);box-shadow:0 1px 4px rgba(0,0,0,.25);font-size:10px;line-height:15px;font-weight:700;letter-spacing:.04em;color:#1e293b;overflow:hidden}.ap .al em{font-style:normal;background:var(--c);color:#fff;padding:0 6px}
 .dn span{position:absolute;transform:translate(-50%,-50%);text-align:center;line-height:1.15;font-size:9px;font-weight:600;color:#3b2f1a;white-space:nowrap;pointer-events:none;text-shadow:0 0 2px rgba(255,255,255,.9),0 0 2px rgba(255,255,255,.9)}
 dialog{border:1px solid var(--line);border-radius:16px;padding:16px;max-width:340px}label{display:block;margin:8px 0}
 #bd{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:600;padding:6px 16px;border-radius:20px;color:#fff;font-weight:700;background:#2fa36b;box-shadow:0 2px 8px rgba(0,0,0,.2);white-space:nowrap}
@@ -127,6 +127,8 @@ const all=()=>map.fitBounds(dl.getBounds(),{padding:[20,20]});all();
 const lgc=L.control({position:'bottomleft'});lgc.onAdd=()=>{const d=L.DomUtil.create('div','lgd'),sw=(c,t)=>`<span><i style="background:${c}"></i>${t}</span>`,pl=(c,t)=>`<span><b style="color:${c}">✈︎</b>${t}</span>`;
  d.innerHTML='<div>'+sw('#d3c59f','Yoʻq')+sw('#b9c6d6','Siyrak 1–5 km')+sw('#7f93ac','Tuman 0,2–1 km')+sw('#3f516b','Quyuq &lt;0,2 km')+'</div><div>'+pl('#2fa36b','5+')+pl('#d4a017','1,5–5')+pl('#e8750f','0,55–1,5')+pl('#d62f2f','0,2–0,55')+pl('#7b2fbe','&lt;0,2 km')+'</div>';L.DomEvent.disableClickPropagation(d);return d};lgc.addTo(map);
 const cn=m=>String(m.name||m.city||m.icao||'').replace(/\s*(xalqaro\s+)?aeroport[i]?$/i,'').trim()||m.icao||'';
+const IA=[[/samarq/,'SKD'],[/bux|bukhar/,'BUX'],[/toshkent|tashkent/,'TAS'],[/navo/,'NVI'],[/namangan/,'NMA'],[/andij/,'AZN'],[/farg|ferg/,'FEG'],[/termiz|termez/,'TMJ'],[/urgan|urgench/,'UGC'],[/nukus/,'NCU'],[/qarshi|karshi/,'KSQ'],[/qoqon|kokand/,'KQT'],[/zarafsh/,'AFS'],[/jizz/,'JIZ'],[/guliston|gulistan/,'GUL'],[/xiva|khiva/,'KHV']];
+const cd=m=>{if(/^[A-Za-z]{3}$/.test(m.iata||''))return m.iata.toUpperCase();const t=(cn(m)+' '+(m.name||'')+' '+(m.city||'')).toLowerCase().replace(/[ʻʼʹ'’`‘]/g,'');const h=IA.find(x=>x[0].test(t));return h?h[1]:(cn(m).replace(/[^A-Za-zА-Яа-яЁё]/g,'').slice(0,3).toUpperCase()||m.icao||'')};
 function ico(k){const a=(x,y,r)=>`M${x-r} ${y}H${x+r}M${x} ${y-r}V${y+r}M${x-r*.7} ${y-r*.7}L${x+r*.7} ${y+r*.7}M${x-r*.7} ${y+r*.7}L${x+r*.7} ${y-r*.7}`,
  cl='<path d="M62 96A26 26 0 0 1 66 46A40 40 0 0 1 142 34A32 32 0 0 1 204 58A19 19 0 0 1 208 96Z" fill="#f8fafc" stroke="#5b6b82" stroke-width="3" stroke-linejoin="round"/>',
  ex={fog:'<g stroke-linecap="round" stroke-width="9" fill="none"><path d="M60 118H200" stroke="#64799a"/><path d="M92 140H232" stroke="#5a6f93"/><path d="M68 162H178" stroke="#94a5bd"/></g>',
@@ -192,7 +194,7 @@ async function saveImg(D){const W=1080,P=[D.hs.length>1&&'h',D.fc&&'f',D.raw&&'r
    T(D.tag+' · '+D.utcT+' UTC',540,y+420,24,'#5b6b82','',6)});
   const a=document.createElement('a');a.href=cv.toDataURL('image/png');a.download=(D.tag||'karta')+'_'+hm(D.m.t).replace(':','')+'.png';a.click();return}catch(e){}}}
 $('#xc').onclick=()=>{$('#ac').hidden=true};
-M.forEach(m=>L.marker([m.lat,m.lon],{icon:L.divIcon({className:'',html:`<div class="ap" style="--c:${AC(m.vis)}" role="button" title="${esc(m.icao||'')}"><b>✈︎</b><div class="al"><span>${esc(cn(m))}</span><em>${vf(m.vis)}</em></div></div>`,iconSize:[0,0]})}).addTo(map).on('click',()=>{setSel(m.lat,m.lon);card(m)}));
+M.forEach(m=>L.marker([m.lat,m.lon],{icon:L.divIcon({className:'',html:`<div class="ap" style="--c:${AC(m.vis)}" role="button" title="${esc(m.icao||'')}"><b>✈︎</b><div class="al"><span>${esc(cd(m))}</span><em>${vf(m.vis)}</em></div></div>`,iconSize:[0,0]})}).addTo(map).on('click',()=>{setSel(m.lat,m.lon);card(m)}));
 /* tuman nomlari: faqat yaqinlashtirilganda, joy yetsa */
 const dlab=lays.map((l,j)=>{const t=nm(DF[j]),b=l.getBounds(),mk=L.marker(b.getCenter(),{icon:L.divIcon({className:'dn',html:`<span>${esc(t)}<b></b></span>`,iconSize:[0,0]}),interactive:false,keyboard:false}).addTo(map);return{mk,b,w:t.length*5.4+6}});
 function updLab(){dlab.forEach((o,j)=>{const a=map.latLngToContainerPoint(o.b.getNorthWest()),c=map.latLngToContainerPoint(o.b.getSouthEast()),e=o.mk.getElement();if(!e)return;
@@ -230,45 +232,74 @@ let tq;$('#q').oninput=e=>{clearTimeout(tq);const q=e.target.value.trim(),R=$('#
 /* yuklab olish */
 $('#dl').onclick=()=>$('#dg').showModal();$('#dx').onclick=()=>$('#dg').close();
 const LG=new Image();LG.onerror=()=>{LG.onerror=null;LG.src=LOGO};LG.src=/^https?:/.test(location.protocol)?'logo.png':LOGO;
-$('#dr').innerHTML='<option value="all">Butun Oʻzbekiston</option><option value="tahlil">Viloyatma-viloyat (ketma-ket)</option>'+RF.map((r,i)=>`<option value="${i}">${esc(nm(r))}</option>`).join('');
-$('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo'),live=document.querySelector('[name=m]:checked').value==='live',a=live?0:LN-1,b=live?LN-1:frames.length-1,sv=$('#dr').value;
+$('#dr').innerHTML='<option value="all">Butun Oʻzbekiston · tuman joyiga yaqinlashtirib</option><option value="full">Butun Oʻzbekiston · toʻliq xarita</option><option value="tahlil">Viloyatma-viloyat (ketma-ket)</option>'+RF.map((r,i)=>`<option value="${i}">${esc(nm(r))}</option>`).join('');
+$('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;
+ try{
+ const live=document.querySelector('[name=m]:checked').value==='live',a=live?0:LN-1,b=live?LN-1:frames.length-1,sv=$('#dr').value;
  if(!window.MediaRecorder){ds.textContent='Bu brauzer video yozishni qoʻllamaydi.';return}
- const W=1920,H=1080,HD=96,FT=60,cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d'),E=L.CRS.EPSG3857,rng=frames.slice(a,b+1);
- const RL=sv==='tahlil'?RF.map((_,r)=>r).filter(r=>rng.some(f=>f.d.some((v,j)=>reg[j]===r&&cls(v)>=1))):[sv==='all'?null:+sv];
- if(!RL.length){ds.textContent='Bu davrda tuman kuzatilmadi.';return}
- /* kadr oynasi hozirgi ekranga bogʻliq emas: tanlangan hudud butun kadrga sigʻdiriladi */
- const seg=r=>{const bb=r==null?dl.getBounds():rl[r].getBounds(),p0=E.project(bb.getSouthWest()),p1=E.project(bb.getNorthEast()),mw=p1.x-p0.x,mh=p1.y-p0.y,
-  s=Math.min((W-80)/mw,(H-HD-FT-40)/mh),ox=(W-mw*s)/2,oy=HD+(H-HD-FT-mh*s)/2,fs=r==null?13:17,
-  P=([lo,la])=>{const q=E.project(L.latLng(la,lo));return[ox+(q.x-p0.x)*s,oy+(p1.y-q.y)*s]},pth=f=>polys(f).map(pl=>pl.map(rg=>rg.map(P))),
-  D=DF.map((_,j)=>j).filter(j=>r==null||reg[j]===r).map(j=>{const pp=pth(DF[j]);let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;pp.forEach(pl=>pl[0].forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}));
-   return{j,pp,cx:(x0+x1)/2,cy:(y0+y1)/2,w:x1-x0,h:y1-y0,t:nm(DF[j]),mn:Math.min(...rng.map(f=>f.d[j]))}}),
-  RB=RF.map((_,q)=>q).filter(q=>r==null||q===r).map(q=>pth(RF[q])),AP=M.filter(m=>r==null||inF([m.lon,m.lat],RF[r])).map(m=>({m,p:P([m.lon,m.lat])})),used=[],LB=[],
-  hit=(x,y,w,h)=>used.some(u=>Math.abs(x-u.x)<(w+u.w)/2&&Math.abs(y-u.y)<(h+u.h)/2);
-  g.font='bold 14px sans-serif';AP.forEach(o=>{used.push({x:o.p[0],y:o.p[1]+14,w:g.measureText(cn(o.m)+vf(o.m.vis)).width+34,h:58})});
+ const W=1920,H=1080,HD=96,FT=60,MH=H-HD-FT,MY=HD+MH/2,TOP=HD,BOT=H-FT,WS=63.5,MINW=5e5,MINH=4e5;
+ const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d'),E=L.CRS.EPSG3857,rng=frames.slice(a,b+1);
+ const rr=(x,y,w,h,r)=>{g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,r);else g.rect(x,y,w,h)};
+ /* barcha chegaralar Merkator (dunyo) koordinatalarida: kadr/burchak keyin tanlanadi */
+ const prj=f=>polys(f).map(pl=>pl.map(rg=>rg.map(([lo,la])=>{const q=E.project(L.latLng(la,lo));return[q.x,q.y]}))),WD=DF.map(prj),WR=RF.map(prj);
+ const ALLJ=DF.map((_,j)=>j),fogJ=ALLJ.filter(j=>rng.some(f=>cls(f.d[j])>=1));
+ /* eng katta masshtab beradigan burchakni topadi: mamlakat diagonal boʻlgani uchun kadrni toʻldiradi */
+ const fit=(PL,rot,pad)=>{const pts=[];PL.forEach(p=>p.forEach(pl=>pl[0].forEach(q=>pts.push(q))));let best=null;
+  const an=rot?Array.from({length:101},(_,i)=>(-25+i*.5)*Math.PI/180):[0];
+  an.forEach(t=>{const c=Math.cos(t),s=Math.sin(t);let u0=1e18,u1=-1e18,v0=1e18,v1=-1e18;
+   pts.forEach(([x,y])=>{const u=x*c-y*s,v=x*s+y*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v});
+   const mw=Math.max(u1-u0,MINW)*(1+pad),mh=Math.max(v1-v0,MINH)*(1+pad),sc=Math.min((W-80)/mw,(MH-40)/mh);
+   if(!best||sc>best.s)best={a:t,s:sc,u:(u0+u1)/2,v:(v0+v1)/2}});
+  const c=Math.cos(best.a),s=Math.sin(best.a);return{a:best.a,s:best.s,x:best.u*c+best.v*s,y:-best.u*s+best.v*c}};
+ let SG=[];
+ if(sv==='tahlil'){RF.forEach((_,r)=>{if(fogJ.some(j=>reg[j]===r))SG.push({r,V:fit([WR[r]],false,0)})})}
+ else if(sv==='full'||(sv==='all'&&!fogJ.length)){SG=[{r:null,V:fit(WD,true,0)}]}
+ else if(sv==='all'){const lo=fogJ.map(j=>cens[j][0]),la=fogJ.map(j=>cens[j][1]),wJ=fogJ.filter(j=>cens[j][0]<WS),eJ=fogJ.filter(j=>cens[j][0]>=WS),
+   far=Math.max(...lo)-Math.min(...lo)>7||Math.max(...la)-Math.min(...la)>4.5;
+  if(wJ.length&&eJ.length&&far)SG=[{r:null,tag:'Gʻarbiy hudud',V:fit(wJ.map(j=>WD[j]),true,.35)},{r:null,tag:'Sharqiy hudud',V:fit(eJ.map(j=>WD[j]),true,.35),smooth:true}];
+  else SG=[{r:null,V:fit(fogJ.map(j=>WD[j]),true,.35)}]}
+ else{const r=+sv;if(!RF[r]){ds.textContent='Viloyat topilmadi.';return}SG=[{r,V:fit([WR[r]],false,0)}]}
+ if(!SG.length){ds.textContent='Bu davrda tuman kuzatilmadi.';return}
+ const build=(V,r,tag)=>{const c=Math.cos(V.a),sn=Math.sin(V.a),cu=V.x*c-V.y*sn,cw=V.x*sn+V.y*c,
+   Pw=([x,y])=>{const u=x*c-y*sn,v=x*sn+y*c;return[W/2+(u-cu)*V.s,MY-(v-cw)*V.s]},pth=wp=>wp.map(pl=>pl.map(rg=>rg.map(Pw))),
+   fs=Math.round(Math.min(18,Math.max(13,13*Math.pow(V.s/.0012,.35)))),D=[];
+  for(let j=0;j<DF.length;j++){if(r!=null&&reg[j]!==r)continue;const pp=pth(WD[j]);let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;pp.forEach(pl=>pl[0].forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}));
+   if(x1<0||x0>W||y1<TOP||y0>BOT)continue;D.push({j,pp,cx:(x0+x1)/2,cy:(y0+y1)/2,w:x1-x0,h:y1-y0,t:nm(DF[j]),mn:Math.min(...rng.map(f=>f.d[j]))})}
+  const RB=RF.map((_,q)=>q).filter(q=>r==null||q===r).map(q=>pth(WR[q])),
+   AP=M.filter(m=>r==null||inF([m.lon,m.lat],RF[r])).map(m=>{const q=E.project(L.latLng(m.lat,m.lon));return{m,p:Pw([q.x,q.y])}}).filter(o=>o.p[0]>30&&o.p[0]<W-30&&o.p[1]>TOP+10&&o.p[1]<BOT-10),
+   used=[],LB=[],hit=(x,y,w,h)=>used.some(u=>Math.abs(x-u.x)<(w+u.w)/2&&Math.abs(y-u.y)<(h+u.h)/2);
+  g.font='bold 14px sans-serif';AP.forEach(o=>{used.push({x:o.p[0],y:o.p[1]+14,w:g.measureText(cd(o.m)+vf(o.m.vis)).width+34,h:58})});
   g.font=`600 ${fs}px sans-serif`;const lw=g.measureText('10+ km').width;
   [...D].sort((p,q)=>(p.mn<5000?0:1)-(q.mn<5000?0:1)||p.mn-q.mn||q.w*q.h-p.w*p.h).forEach(o=>{const w=Math.max(g.measureText(o.t).width,lw)+6,h=fs*2+4;
-   if(o.mn>=5000&&(o.w<w||o.h<h))return;if(o.cx<w/2||o.cx>W-w/2||hit(o.cx,o.cy,w,h))return;used.push({x:o.cx,y:o.cy,w,h});LB.push(o)});
-  return{r,D,RB,AP,LB,fs}};
- const draw=(S,i)=>{const f=frames[i],{r,D,RB,AP,LB,fs}=S;g.fillStyle='#e6ebf2';g.fillRect(0,0,W,H);g.fillStyle='#d3c59f';g.fillRect(0,HD,W,H-HD-FT);
+   if(o.mn>=5000&&(o.w<w||o.h<h))return;if(o.cx<w/2||o.cx>W-w/2||o.cy<TOP+h/2||o.cy>BOT-h/2||hit(o.cx,o.cy,w,h))return;used.push({x:o.cx,y:o.cy,w,h});LB.push(o)});
+  return{r,tag,D,RB,AP,LB,fs}};
+ const draw=(S,i)=>{const f=frames[i],{r,tag,D,RB,AP,LB,fs}=S;g.fillStyle='#e6ebf2';g.fillRect(0,0,W,H);
+  g.save();g.beginPath();g.rect(0,HD,W,MH);g.clip();g.fillStyle='#d3c59f';g.fillRect(0,HD,W,MH);
   const tr=pp=>{g.beginPath();pp.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>q?g.lineTo(x,y):g.moveTo(x,y));g.closePath()}))};
   g.lineJoin='round';D.forEach(o=>{const c=cls(f.d[o.j]);tr(o.pp);if(c){g.fillStyle=COL[c];g.fill('evenodd')}g.strokeStyle='#8a7752';g.lineWidth=.8;g.stroke()});
   RB.forEach(pp=>{tr(pp);g.strokeStyle='#5e4d30';g.lineWidth=2;g.stroke()});
   g.textAlign='center';g.lineWidth=3.5;g.strokeStyle='rgba(255,255,255,.85)';
   LB.forEach(o=>{const t=vf(f.d[o.j]);g.font=`600 ${fs}px sans-serif`;g.fillStyle='#3b2f1a';g.strokeText(o.t,o.cx,o.cy-2);g.fillText(o.t,o.cx,o.cy-2);g.font=`800 ${fs}px sans-serif`;g.fillStyle='#1d4f9c';g.strokeText(t,o.cx,o.cy+fs);g.fillText(t,o.cx,o.cy+fs)});
-  AP.forEach(o=>{const[x,y]=o.p,n=cn(o.m),v=vf(o.m.vis),c=AC(o.m.vis);g.textAlign='center';g.font='30px sans-serif';g.lineWidth=4;g.strokeStyle='#fff';g.strokeText('✈\uFE0E',x,y+8);g.fillStyle=c;g.fillText('✈\uFE0E',x,y+8);
-   g.font='bold 14px sans-serif';const nw=g.measureText(n).width,vw=g.measureText(v).width+12,w=nw+vw+14,px=x-w/2,py=y+16;g.fillStyle='rgba(255,255,255,.95)';g.strokeStyle=c;g.lineWidth=2;g.beginPath();g.roundRect(px,py,w,20,10);g.fill();g.stroke();
-   g.fillStyle=c;g.beginPath();g.roundRect(px+w-vw,py,vw,20,[0,10,10,0]);g.fill();g.textAlign='left';g.fillStyle='#1e293b';g.fillText(n,px+7,py+15);g.fillStyle='#fff';g.fillText(v,px+w-vw+6,py+15)});
+  AP.forEach(o=>{const[x,y]=o.p,n=cd(o.m),v=vf(o.m.vis),c=AC(o.m.vis);g.textAlign='center';g.font='30px sans-serif';g.lineWidth=4;g.strokeStyle='#fff';g.strokeText('✈\uFE0E',x,y+8);g.fillStyle=c;g.fillText('✈\uFE0E',x,y+8);
+   g.font='bold 14px sans-serif';const nw=g.measureText(n).width,vw=g.measureText(v).width+12,w=nw+vw+14,px=x-w/2,py=y+16;g.fillStyle='rgba(255,255,255,.95)';g.strokeStyle=c;g.lineWidth=2;rr(px,py,w,20,10);g.fill();g.stroke();
+   g.fillStyle=c;rr(px+w-vw,py,vw,20,[0,10,10,0]);g.fill();g.textAlign='left';g.fillStyle='#1e293b';g.fillText(n,px+7,py+15);g.fillStyle='#fff';g.fillText(v,px+w-vw+6,py+15)});
+  g.restore();
   const lx=100;if(LG.complete&&LG.naturalWidth){g.save();g.beginPath();g.arc(62,48,32,0,7);g.clip();g.drawImage(LG,30,16,64,64);g.restore()}g.fillStyle='#1e293b';g.font='bold 44px sans-serif';g.textAlign='left';
-  g.fillText('Tuman · '+(i<LN?'Jonli':'Prognoz')+(r==null?'':' · '+nm(RF[r])),lx,64);g.textAlign='right';g.fillText(hm(f.t)+' ('+utc(f.t)+' UTC)',W-36,64);
+  g.fillText('Tuman · '+(i<LN?'Jonli':'Prognoz')+(r==null?(tag?' · '+tag:''):' · '+nm(RF[r])),lx,64);g.textAlign='right';g.fillText(hm(f.t)+' ('+utc(f.t)+' UTC)',W-36,64);
   g.font='20px sans-serif';g.textAlign='left';[1,2,3].forEach((c,q)=>{g.fillStyle=COL[c];g.fillRect(36+q*280,H-40,32,22);g.fillStyle='#1e293b';g.fillText(NM[c],78+q*280,H-22)});g.textAlign='right';g.fillText('Meteo Kuzatuv',W-36,H-22);g.textAlign='left'};
- const mt=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'',ss=RL.map(seg);go.disabled=true;
- const rc=new MediaRecorder(cv.captureStream(10),mt?{mimeType:mt,videoBitsPerSecond:8e6}:{}),ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
- draw(ss[0],a);rc.start();let n=0;const tot=ss.length*(b-a+1);
- for(const S of ss)for(let i=a;i<=b;i++){draw(S,i);ds.textContent='Yozilmoqda… '+Math.round(++n/tot*100)+'%';await sleep(i===b?1200:500)}
- rc.stop();await done;go.disabled=false;
- const mp=mt.includes('mp4'),nmz=sv==='all'?'':sv==='tahlil'?'_viloyatlar':'_'+(nm(RF[+sv]).toLowerCase().replace(/[^a-z0-9]+/g,'')||'viloyat'+sv),
- u=URL.createObjectURL(new Blob(ch,{type:mt||'video/webm'})),l=document.createElement('a');l.href=u;l.download='tuman_'+(live?'jonli':'prognoz')+nmz+(mp?'.mp4':'.webm');l.click();
- ds.textContent=mp?'Tayyor (MP4).':'Tayyor (WebM: brauzer MP4 yozmaydi).'};
+ const lerp=(p,q,t)=>p+(q-p)*t,ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2,mix=(A,B,t)=>({a:lerp(A.a,B.a,t),s:Math.exp(lerp(Math.log(A.s),Math.log(B.s),t)),x:lerp(A.x,B.x,t),y:lerp(A.y,B.y,t)});
+ const mt=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'',SS=SG.map(s=>build(s.V,s.r,s.tag));go.disabled=true;
+ rc=new MediaRecorder(cv.captureStream(10),mt?{mimeType:mt,videoBitsPerSecond:8e6}:{});const ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
+ draw(SS[0],a);rc.start();let n=0;const tot=SS.length*(b-a+1);
+ for(let si=0;si<SS.length;si++){
+  if(si>0&&SG[si].smooth){for(let q=1;q<=12;q++){draw(build(mix(SG[si-1].V,SG[si].V,ease(q/12)),null,SG[si].tag),b);await sleep(100)}}
+  for(let i=a;i<=b;i++){draw(SS[si],i);ds.textContent='Yozilmoqda… '+Math.round(++n/tot*100)+'%';await sleep(i===b?1200:500)}}
+ rc.stop();await done;rc=null;
+ const mp=mt.includes('mp4'),nmz=sv==='all'?'':sv==='full'?'_toliq':sv==='tahlil'?'_viloyatlar':'_'+(nm(RF[+sv]).toLowerCase().replace(/[^a-z0-9]+/g,'')||'viloyat'+sv),
+  u=URL.createObjectURL(new Blob(ch,{type:mt||'video/webm'})),l=document.createElement('a');l.href=u;l.download='tuman_'+(live?'jonli':'prognoz')+nmz+(mp?'.mp4':'.webm');document.body.appendChild(l);l.click();setTimeout(()=>{l.remove();URL.revokeObjectURL(u)},60000);
+  ds.textContent=mp?'Tayyor (MP4).':'Tayyor (WebM: brauzer MP4 yozmaydi).'
+ }catch(e){console.error(e);try{rc&&rc.state!=='inactive'&&rc.stop()}catch(_){}ds.textContent='Xatolik: '+(e&&e.message||e)}
+ finally{go.disabled=false}};
 setFrame(LN-1);const my=++tok;if(await seq(0,LN-1,700,my))zoom();
 })();
 </script></body></html>
