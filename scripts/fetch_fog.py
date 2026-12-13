@@ -8,6 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 D = lambda *p: os.path.join(ROOT, *p)
 UA = {'User-Agent': 'meteo-kuzatuv-fog/1.0'}
 R_INFL = 15.0   # km: METAR taʼsiri Gauss shaklida soʻnadi (exp(-(d/R)^2)); 3R dan uzoqda 0. Stansiya joylashgan tumanda vazn = 1
+NEAR_KM = 35.0  # km: yaqin stansiya bilan ishonchlilik tekshiruvi radiusi (blend)
 TAU_H = 3.0     # soat: METAR taʼsiri prognozda shu tezlikda soʻnadi
 UTC = timezone.utc
 UZ_BBOX = '37.0,55.9,45.7,73.2'   # lat0,lon0,lat1,lon1: butun Oʻzbekiston (qoʻshni davlatlar ICAO boʻyicha saralanadi)
@@ -171,7 +172,7 @@ def env(p, x, tt):
 def fogvis(v, T, Td, rh, ws, pr=0, cl=0, wc=0, e=None):
     """Model koʻrinishini tuzatish: asosiy qoidalar + yogʻin + past bulut + yer harorati / inversiya / chegara qatlam."""
     e = e or {}; s = T - Td
-    if pr >= 0.2 or wc >= 51: return v                      # yogʻin: namlik tuman emas
+    if pr >= 0.2 or wc >= 51: return max(v, 2000)           # yogʻin: namlik tuman emas; xom model koʻrinishi (masalan 116 m) ishonchsiz
     if wc in (45, 48): return min(v, 800)                   # modelning oʻzi tuman deydi
     cap = None
     if cl >= 80:
@@ -184,10 +185,11 @@ def fogvis(v, T, Td, rh, ws, pr=0, cl=0, wc=0, e=None):
     if 'blh' in e: pos += e['blh'] <= 200;      neg += e['blh'] >= 600         # past / baland chegara qatlam
     if 'sm' in e:  pos += e['sm'] >= 0.30                                       # nam tuproq
     if cap is not None:
-        if neg >= 2 and pos == 0: return v                  # fizik belgilar qarshi: tuman chiqarilmaydi
+        if neg >= 2 and pos == 0: return max(v, 5000)       # fizik belgilar qarshi: tuman chiqarilmaydi (xom qiymat ham koʻtariladi)
         if pos >= 2 and neg == 0: cap = max(200, cap * 0.6) # belgilar tasdiqlaydi: quyuqroq tuman
         return min(v, cap)
     if s <= 2.0 and rh >= 92 and ws <= 3.0 and cl < 80 and pos >= 3 and neg == 0: return min(v, 2500)   # qoidalar sezmagan, lekin belgilar kuchli
+    if v < 2500 and not (s <= 2.0 and rh >= 92 and ws <= 3.5): return max(v, 5000)   # tuman sharti bajarilmagan: modelning xom past koʻrinishiga ishonmaymiz
     return v
 
 def pip(x, y, ring):
@@ -206,7 +208,7 @@ def home_districts(feats, stations):
     return h
 
 def blend(lm, t, c, stations, obs_by, live=False, i=None, home=None):
-    num = den = 0.0
+    num = den = 0.0; near = None   # near = (masofa, koʻrinish): 35 km ichidagi eng yaqin yangi kuzatuv
     for s in stations:
         o = obs_by.get(sid(s))
         if not o: continue
@@ -216,8 +218,13 @@ def blend(lm, t, c, stations, obs_by, live=False, i=None, home=None):
         wd = 1.0 if (home and i in home.get(sid(s), ())) else (math.exp(-(d / R_INFL) ** 2) if d <= 3 * R_INFL else 0.0)
         w = math.exp(-age / TAU_H) * wd
         num += w * math.log10(max(min(ob['vis'], 1e4), 50)); den += w
+        if d <= NEAR_KM and age <= 1.5 and (near is None or d < near[0]): near = (d, ob['vis'])
+    wt = min(1.0, den)
+    # Tumanda oʻz stansiyasi yoʻq, model esa quyuq tuman desa-yu, yaqin (<=35 km) stansiya ochiq havo (>=5 km) koʻrsatsa: modelga toʻliq ishonmaymiz
+    if wt < 0.5 and near and near[1] >= 5000 and lm < math.log10(1000):
+        lm = 0.4 * lm + 0.6 * math.log10(min(near[1], 1e4))
     if den < 1e-6: return lm
-    wt = min(1.0, den); return (1 - wt) * lm + wt * (num / den)
+    return (1 - wt) * lm + wt * (num / den)
 
 def iso(t): return t.strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -280,7 +287,52 @@ def ncei_obs(wmo, now):
         out.append(dict(t=t, vis=min(vis, 9999), temp=None if tp is None else tp / 10, dew=None if dw is None else dw / 10, ww=None))
     return out
 
-def fetch_synop(stations, now, per_run=40, min_age=3300):
+ISD_URL = 'https://www.ncei.noaa.gov/pub/data/noaa/isd-history.csv'   # NOAA: butun dunyo stansiyalar roʻyxati (CTRY=UZ)
+
+def discover_synop(now, stations, max_idle_days=60, cache_days=7):
+    """Oʻzbekistondagi barcha faol SYNOP stansiyalarni NOAA ISD roʻyxatidan avtomatik topadi (stations.json ga qoʻshimcha).
+    USAF = WMO+'0', WBAN = 99999 boʻlganlar olinadi; mavjud stansiya yoki METAR aeroportidan 3 km ichidagilar tashlab ketiladi.
+    Natija data/synop_stations.json da 7 kun saqlanadi; internet boʻlmasa eski keshdan foydalaniladi."""
+    import csv, io
+    cp = D('data', 'synop_stations.json'); cache = None
+    if os.path.exists(cp):
+        try: cache = json.load(open(cp, encoding='utf-8'))
+        except ValueError: cache = None
+    P = lambda x: datetime.strptime(x, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
+    found = None
+    if cache and (now - P(cache['fetched'])).total_seconds() < cache_days * 86400: found = cache['stations']
+    else:
+        txt = get(ISD_URL, tries=2, timeout=120); found = []
+        if txt:
+            lim = (now - timedelta(days=max_idle_days)).strftime('%Y%m%d')
+            for r in csv.DictReader(io.StringIO(txt)):
+                try:
+                    if r['CTRY'] != 'UZ' or r['WBAN'] != '99999' or not r['USAF'].isdigit() or len(r['USAF']) != 6 or r['USAF'][-1] != '0': continue
+                    if (r['END'] or '0') < lim: continue
+                    la, lo = float(r['LAT']), float(r['LON'])
+                except (KeyError, ValueError): continue
+                found.append(dict(type='synop', wmo=r['USAF'][:5], name=(r['STATION NAME'] or r['USAF'][:5]).title() + ' (meteostansiya)', lat=la, lon=lo, auto=True))
+            if found:
+                os.makedirs(D('data'), exist_ok=True)
+                with open(cp, 'w', encoding='utf-8') as f: json.dump(dict(fetched=iso(now), stations=found), f, ensure_ascii=False, separators=(',', ':'))
+        if not found and cache: found = cache['stations']; print('ISD roʻyxati olinmadi, eski kesh ishlatildi', file=sys.stderr)
+    have = {s.get('wmo') for s in stations if s.get('wmo')}
+    metar = [s for s in stations if s.get('type', 'metar') == 'metar']
+    out = [s for s in found if s['wmo'] not in have and not any(hav(s['lat'], s['lon'], m['lat'], m['lon']) < 3 for m in metar)]
+    print(f'SYNOP avto-topildi: {len(found)} ta roʻyxatda, {len(out)} ta yangi qoʻshildi', file=sys.stderr)
+    return out
+
+def save_stations(stations):
+    """stations.json ni bir qatordan-bir stansiya koʻrinishida qayta yozadi (eskilari oʻz holicha, yangilari oxiriga)."""
+    path = D('stations.json')
+    try:
+        body = ',\n'.join('  ' + json.dumps(x, ensure_ascii=False) for x in stations)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f: f.write('[\n' + body + '\n]\n')
+        os.replace(path + '.tmp', path)
+        print('stations.json yangilandi:', len(stations), 'ta stansiya', file=sys.stderr)
+    except OSError as e: print('stations.json yozilmadi:', e, file=sys.stderr)
+
+def fetch_synop(stations, now, per_run=80, min_age=3300):
     """Har stansiya ~soatda bir marta, bir yurishda eng koʻpi per_run ta soʻrov (Ogimetni ortiqcha yuklamaslik uchun)."""
     cp = D('data', 'synop.json'); cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else {}
     P = lambda s: datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
@@ -351,6 +403,9 @@ def main():
     found, pre = discover_metar(now)   # barcha METAR avtomatik; stations.json dagi yozuv nomni ustidan bosadi
     have = {s['icao'] for s in stations if s.get('icao')}
     stations += [s for k, s in found.items() if k not in have]
+    new = discover_synop(now, stations)   # roʻyxatdagi stansiyalardan tashqari barcha faol SYNOP stansiyalar
+    if new:   # yangilarini stations.json ning oʻziga yonma-yon qoʻshib qoʻyamiz (eskilari oʻzgarmaydi) -> bitta fayl
+        stations += new; save_stations(stations)
     cp = D('data', 'model.json'); cache = json.load(open(cp)) if os.path.exists(cp) else None
     model = fetch_model(cens, now, cache)
     mst = [s for s in stations if s.get('type', 'metar') == 'metar']; sst = [s for s in stations if s.get('type') == 'synop']
@@ -377,6 +432,7 @@ def main():
     metar = []
     for s in stations:
         o = obs_by.get(sid(s))
+        if not o and s.get('auto'): continue   # avto-topilgan, maʼlumoti yoʻq stansiya: xaritani ifloslantirmaydi
         if not o:  # METARsiz / maʼlumoti yopiq stansiya: faqat xaritada nuqta sifatida chiqadi
             print('Fakt yoʻq:', sid(s), file=sys.stderr)
             metar.append(dict(icao=sid(s), type='nodata', name=s['name'], lat=s['lat'], lon=s['lon'], raw='', t=None, vis=None, temp=None, dew=None, hist=[])); continue
