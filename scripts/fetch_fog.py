@@ -448,7 +448,10 @@ def main():
             tg = L['t'] - timedelta(minutes=30 * k); n = min(o, key=lambda z: abs((z['t'] - tg).total_seconds()))
             hist.append(n['vis'] if abs((n['t'] - tg).total_seconds()) <= 1500 else (hist[-1] if hist else L['vis']))
         metar.append(dict(icao=s['icao'], type='metar', name=s['name'], lat=s['lat'], lon=s['lon'], raw=L['raw'], t=iso(L['t']), vis=L['vis'], temp=L['temp'], dew=L['dew'], hist=hist))
-    out = dict(updated=iso(now), live=[frame(t) for t in live_t], fcst=[frame(t) for t in fc_t], metar=metar)
+    stats = dict(total=len(stations), metar=len(mst), synop=len(sst), auto=sum(1 for s in stations if s.get('auto')),
+                 with_data=sum(1 for m in metar if m['type'] in ('metar', 'synop')), no_data=sum(1 for m in metar if m['type'] == 'nodata'))
+    print('Stansiyalar:', stats, file=sys.stderr)
+    out = dict(updated=iso(now), stats=stats, live=[frame(t) for t in live_t], fcst=[frame(t) for t in fc_t], metar=metar)
     os.makedirs(D('data'), exist_ok=True)
     for path, obj in ((cp, model), (D('data', 'fog.json'), out)):
         with open(path + '.tmp', 'w', encoding='utf-8') as f: json.dump(obj, f, separators=(',', ':'), ensure_ascii=False)
