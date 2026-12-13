@@ -289,7 +289,7 @@ def ncei_obs(wmo, now):
 
 ISD_URL = 'https://www.ncei.noaa.gov/pub/data/noaa/isd-history.csv'   # NOAA: butun dunyo stansiyalar roʻyxati (CTRY=UZ)
 
-def discover_synop(now, stations, max_idle_days=60, cache_days=7):
+def discover_synop(now, stations, max_idle_days=180, cache_days=7):
     """Oʻzbekistondagi barcha faol SYNOP stansiyalarni NOAA ISD roʻyxatidan avtomatik topadi (stations.json ga qoʻshimcha).
     USAF = WMO+'0', WBAN = 99999 boʻlganlar olinadi; mavjud stansiya yoki METAR aeroportidan 3 km ichidagilar tashlab ketiladi.
     Natija data/synop_stations.json da 7 kun saqlanadi; internet boʻlmasa eski keshdan foydalaniladi."""
@@ -303,15 +303,18 @@ def discover_synop(now, stations, max_idle_days=60, cache_days=7):
     if cache and (now - P(cache['fetched'])).total_seconds() < cache_days * 86400: found = cache['stations']
     else:
         txt = get(ISD_URL, tries=2, timeout=120); found = []
+        print('ISD roʻyxati:', 'olinmadi (internet/URL)' if not txt else f'{len(txt)//1024} KB olindi', file=sys.stderr)
         if txt:
-            lim = (now - timedelta(days=max_idle_days)).strftime('%Y%m%d')
+            lim = (now - timedelta(days=max_idle_days)).strftime('%Y%m%d'); n_all = n_uz = 0
             for r in csv.DictReader(io.StringIO(txt)):
+                n_all += 1; n_uz += r.get('CTRY') == 'UZ'
                 try:
                     if r['CTRY'] != 'UZ' or r['WBAN'] != '99999' or not r['USAF'].isdigit() or len(r['USAF']) != 6 or r['USAF'][-1] != '0': continue
                     if (r['END'] or '0') < lim: continue
                     la, lo = float(r['LAT']), float(r['LON'])
                 except (KeyError, ValueError): continue
                 found.append(dict(type='synop', wmo=r['USAF'][:5], name=(r['STATION NAME'] or r['USAF'][:5]).title() + ' (meteostansiya)', lat=la, lon=lo, auto=True))
+            print(f'ISD: jami {n_all} qator, CTRY=UZ: {n_uz} ta, filtrdan oʻtdi: {len(found)} ta', file=sys.stderr)
             if found:
                 os.makedirs(D('data'), exist_ok=True)
                 with open(cp, 'w', encoding='utf-8') as f: json.dump(dict(fetched=iso(now), stations=found), f, ensure_ascii=False, separators=(',', ':'))
