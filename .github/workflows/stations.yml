@@ -1,0 +1,26 @@
+name: Stansiyalar royxatini yangilash
+
+on:
+  workflow_dispatch:        # Actions bolimidan qolda ishga tushirish
+  schedule:
+    - cron: '0 3 * * 1'     # har dushanba 03:00 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  stations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: stations.json ni toldirish
+        run: python scripts/fetch_fog.py stations
+      - name: Ozgarish bolsa commit qilish
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add stations.json data/synop_stations.json || true
+          git diff --cached --quiet || (git commit -m "stations.json yangilandi" && git push)
