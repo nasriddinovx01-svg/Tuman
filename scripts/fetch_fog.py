@@ -383,6 +383,17 @@ def verify(stations, obs_by, home, cens, P, mv, now):
         for r in rows:
             if (r[0], r[1]) not in seen: f.write(','.join(map(str, r)) + '\n')
 
+def update_stations():
+    """python scripts/fetch_fog.py stations -> stations.json ni NOAA roʻyxati bilan toʻldiradi (mavjud yozuvlar oʻzgarmaydi, yangilari oxiriga qoʻshiladi)."""
+    now = datetime.now(UTC); path = D('stations.json')
+    stations = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    before = len(stations)
+    new = discover_synop(now, stations, cache_days=0)   # keshni chetlab, ISD roʻyxatini yangidan oladi
+    if new: stations += new; save_stations(stations)
+    c = lambda t: sum(1 for s in stations if s.get('type', 'metar') == t)
+    print(f'stations.json: {before} -> {len(stations)} ta (+{len(new)}) | METAR: {c("metar")}, SYNOP: {c("synop")}')
+    for s in new: print('  +', s['wmo'], s['name'], s['lat'], s['lon'])
+
 def report():
     """python fetch_fog.py report -> tuman topish aniqligi (METAR vis<1000 = fakt)."""
     import csv
@@ -459,4 +470,4 @@ def main():
     print('tayyor:', len(feats), 'tuman,', sum(m['type'] == 'metar' for m in metar), 'METAR,', sum(m['type'] == 'nodata' for m in metar), 'maʼlumotsiz stansiya,', iso(now))
 
 if __name__ == '__main__':
-    report() if sys.argv[1:] == ['report'] else main()
+    update_stations() if sys.argv[1:] == ['stations'] else report() if sys.argv[1:] == ['report'] else main()
