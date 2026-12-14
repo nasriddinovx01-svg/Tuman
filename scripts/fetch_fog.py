@@ -5,6 +5,9 @@ import bisect, hashlib, json, math, os, re, sys, time, urllib.parse, urllib.requ
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PRIV = '.private'   # SYNOP bilan bogʻliq hamma narsa shu yerda: fog.json, data/ va stations.json ga CHIQMAYDI; workflow uni actions/cache bilan saqlaydi
+def PD(name):
+    os.makedirs(os.path.join(ROOT, PRIV), exist_ok=True); return os.path.join(ROOT, PRIV, name)
 D = lambda *p: os.path.join(ROOT, *p)
 UA = {'User-Agent': 'meteo-kuzatuv-fog/1.0'}
 R_INFL = 15.0   # km: METAR taʼsiri Gauss shaklida soʻnadi (exp(-(d/R)^2)); 3R dan uzoqda 0. Stansiya joylashgan tumanda vazn = 1
@@ -211,12 +214,13 @@ def env(p, x, tt):
     if p.get('sm'): o['sm'] = lerp(tt, p['sm'], x)
     if p.get('tpi') is not None: o['tpi'] = p['tpi']   # relyef: pastlik/tepalik
     if p.get('wpi') is not None: o['wpi'] = p['wpi']   # daryo/koʻl/kanal yaqinligi
+    if p.get('sb') is not None: o['sb'] = p['sb']      # METAR+SYNOP T-Td dan kalibrlangan model quruqligi (K)
     return o
 
 def fogvis(v, T, Td, rh, ws, pr=0, cl=0, wc=0, e=None):
     """Model koʻrinishini tuzatish: asosiy qoidalar + yogʻin + past bulut + yer harorati / inversiya / chegara qatlam."""
     e = e or {}
-    bias = S_BIAS + (0.3 if e.get('tpi', 0) <= TPI_BASIN else 0.0) + (0.3 if e.get('wpi', 0) >= 0.3 else 0.0)   # pastlik va suv yaqinligi: model quruqligi kattaroq
+    bias = e.get('sb', S_BIAS) + (0.3 if e.get('tpi', 0) <= TPI_BASIN else 0.0) + (0.3 if e.get('wpi', 0) >= 0.3 else 0.0)   # pastlik va suv yaqinligi: model quruqligi kattaroq
     s = max(0.0, T - Td - bias)
     if pr >= 0.2 or wc >= 51: return max(v, 2000)           # yogʻin: namlik tuman emas; xom model koʻrinishi (masalan 116 m) ishonchsiz
     if wc in (45, 48): return min(v, 800)                   # modelning oʻzi tuman deydi
@@ -279,6 +283,56 @@ def blend(lm, t, c, stations, obs_by, live=False, i=None, home=None):
 
 def iso(t): return t.strftime('%Y-%m-%dT%H:%M:%SZ')
 
+def district_temps(stations, obs_by, home, cens, P, ts, now):
+    """Kartochkada koʻrsatiladigan harorat: model T, yopiq SYNOP stansiyalar bilan tuzatilgan (METAR harorati ishlatilmaydi).
+    Stansiya haroratining modeldan chetlanishi (anomaliya) 25 km Gauss bilan tumanlarga tarqatiladi; stansiya yoʻq joyda sof model."""
+    x = now.timestamp(); pts = []
+    for s in stations:
+        if s.get('type') != 'synop': continue
+        o = obs_by.get(sid(s)); L = next((z for z in reversed(o or []) if z.get('temp') is not None), None)
+        if not L: continue
+        age = (now - L['t']).total_seconds() / 3600
+        if age > 3.5 or age < -0.5: continue
+        h = home.get(sid(s)); i = next(iter(h)) if h else min(range(len(cens)), key=lambda k: hav(cens[k][1], cens[k][0], s['lat'], s['lon']))
+        pts.append((s['lon'], s['lat'], max(-8.0, min(8.0, L['temp'] - lerp(ts, P[i]['T'], L['t'].timestamp()))), math.exp(-age / 2.0)))
+    out = []
+    for i, c in enumerate(cens):
+        num, den = 0.0, 0.25
+        for lo, la, a, w in pts:
+            d = hav(c[1], c[0], la, lo)
+            if d <= 60: k = w * math.exp(-(d / 25.0) ** 2); num += k * a; den += k
+        out.append(round(lerp(ts, P[i]['T'], x) + num / den, 1))
+    return out
+
+CAL_R, CAL_PRIOR = 25.0, 0.3   # km: kalibrlash radiusi (Gauss); prior vazni (stansiya yoʻq boʻlsa tuzatma = S_BIAS)
+
+def calib_bias(stations, obs_by, home, cens, P, ts, now):
+    """Har stansiyaning (METAR ham, SYNOP ham) haqiqiy T-Td ni modelning shu joydagi T-Td bilan solishtiradi.
+    Model qanchalik quruqroq boʻlsa (b = model_s - obs_s), shu tuman uchun tuzatma. Tumanlarga masofa boʻyicha tarqatiladi.
+    Natija: har tuman uchun sb (K); stansiya yoʻq boʻlsa S_BIAS. Qaytaradi (sb, kalibrlashda ishtirok etgan stansiyalar soni)."""
+    pts = []   # (lon, lat, b, vazn)
+    for s in stations:
+        o = obs_by.get(sid(s))
+        if not o: continue
+        L = next((z for z in reversed(o) if z.get('temp') is not None and z.get('dew') is not None), None)
+        if not L: continue
+        age = (now - L['t']).total_seconds() / 3600
+        if age > 3.5 or age < -0.5: continue
+        h = home.get(sid(s)); i = next(iter(h)) if h else min(range(len(cens)), key=lambda k: hav(cens[k][1], cens[k][0], s['lat'], s['lon']))
+        x = L['t'].timestamp(); p = P[i]
+        if p.get('T') is None or p.get('Td') is None: continue
+        b = (lerp(ts, p['T'], x) - lerp(ts, p['Td'], x)) - (L['temp'] - L['dew'])
+        pts.append((s['lon'], s['lat'], max(-1.0, min(3.0, b)), math.exp(-age / 2.0)))
+    sb = []
+    for c in cens:
+        num = S_BIAS * CAL_PRIOR; den = CAL_PRIOR
+        for lo, la, b, w in pts:
+            d = hav(c[1], c[0], la, lo)
+            if d <= 2 * CAL_R:
+                k = w * math.exp(-(d / CAL_R) ** 2); num += k * b; den += k
+        sb.append(round(num / den, 2))
+    return sb, len(pts)
+
 
 # ---------- RELYEF (Open-Meteo Elevation, Copernicus DEM) va SUV (data/water.json: HydroRIVERS + HydroLAKES + ixtiyoriy kanallar) ----------
 TERR = {'elev_d': None, 'elev_s': {}}
@@ -320,15 +374,25 @@ def load_terrain(cens, stations):
                 m = sum(sum(r) / len(r) for r in rings) / len(rings)
                 d.append(dict(e=round(ec), tpi=round(ec - m, 1), rel=round(max(v) - min(v))))
         else: print('relyef olinmadi (Open-Meteo Elevation); relyefsiz davom etadi', file=sys.stderr)
-    miss = [s for s in stations if sid(s) not in es]
+    # SYNOP stansiyalar balandligi ochiq terrain.json ga tushmaydi: .private/terrain_synop.json da
+    sp = PD('terrain_synop.json'); esp = {}
+    if os.path.exists(sp):
+        try: esp = json.load(open(sp, encoding='utf-8'))
+        except ValueError: esp = {}
+    syn = {sid(s) for s in stations if s.get('type') == 'synop'}
+    esp.update({k: v for k, v in es.items() if k in syn}); es = {k: v for k, v in es.items() if k not in syn}
+    miss = [s for s in stations if sid(s) not in es and sid(s) not in esp]
     if miss:
         el = elev_api([(s['lon'], s['lat']) for s in miss])
-        if el: es.update({sid(s): round(e) for s, e in zip(miss, el)})
+        if el:
+            for s_, e_ in zip(miss, el): (esp if sid(s_) in syn else es)[sid(s_)] = round(e_)
+    if esp:
+        with open(sp, 'w', encoding='utf-8') as f: json.dump(esp, f, separators=(',', ':'))
     if d or es:
         os.makedirs(D('data'), exist_ok=True)
         with open(cp + '.tmp', 'w', encoding='utf-8') as f: json.dump(dict(sig=sig, d=d, s=es), f, separators=(',', ':'))
         os.replace(cp + '.tmp', cp)
-    TERR['elev_d'] = [x['e'] for x in d] if d else None; TERR['elev_s'] = es
+    TERR['elev_d'] = [x['e'] for x in d] if d else None; TERR['elev_s'] = {**es, **esp}
     return d
 
 def dz_fac(i, s):
@@ -450,7 +514,7 @@ def discover_synop(now, stations, max_idle_days=180, cache_days=7):
     USAF = WMO+'0', WBAN = 99999 boʻlganlar olinadi; mavjud stansiya yoki METAR aeroportidan 3 km ichidagilar tashlab ketiladi.
     Natija data/synop_stations.json da 7 kun saqlanadi; internet boʻlmasa eski keshdan foydalaniladi."""
     import csv, io
-    cp = D('data', 'synop_stations.json'); cache = None
+    cp = PD('synop_stations.json'); cache = None
     if os.path.exists(cp):
         try: cache = json.load(open(cp, encoding='utf-8'))
         except ValueError: cache = None
@@ -472,7 +536,6 @@ def discover_synop(now, stations, max_idle_days=180, cache_days=7):
                 found.append(dict(type='synop', wmo=r['USAF'][:5], name=(r['STATION NAME'] or r['USAF'][:5]).title() + ' (meteostansiya)', lat=la, lon=lo, auto=True))
             print(f'ISD: jami {n_all} qator, CTRY=UZ: {n_uz} ta, filtrdan oʻtdi: {len(found)} ta', file=sys.stderr)
             if found:
-                os.makedirs(D('data'), exist_ok=True)
                 with open(cp, 'w', encoding='utf-8') as f: json.dump(dict(fetched=iso(now), stations=found), f, ensure_ascii=False, separators=(',', ':'))
         if not found and cache: found = cache['stations']; print('ISD roʻyxati olinmadi, eski kesh ishlatildi', file=sys.stderr)
     have = {s.get('wmo') for s in stations if s.get('wmo')}
@@ -491,9 +554,11 @@ def save_stations(stations):
         print('stations.json yangilandi:', len(stations), 'ta stansiya', file=sys.stderr)
     except OSError as e: print('stations.json yozilmadi:', e, file=sys.stderr)
 
+SYN_DIAG = dict(req=0, ogimet=0, ncei=0, empty=[], heads=[])
+
 def fetch_synop(stations, now, per_run=80, min_age=3300):
     """Har stansiya ~soatda bir marta, bir yurishda eng koʻpi per_run ta soʻrov (Ogimetni ortiqcha yuklamaslik uchun)."""
-    cp = D('data', 'synop.json'); cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else {}
+    cp = PD('synop.json'); cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else {}
     P = lambda s: datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
     n = 0
     for s in sorted(stations, key=lambda s: cache.get(s['wmo'], {}).get('fetched', '')):
@@ -503,52 +568,66 @@ def fetch_synop(stations, now, per_run=80, min_age=3300):
         n += 1
         b, e = (now - timedelta(hours=7)).strftime('%Y%m%d%H%M'), now.strftime('%Y%m%d%H%M')
         txt = get(f"https://www.ogimet.com/cgi-bin/getsynop?block={s['wmo']}&begin={b}&end={e}", tries=2, timeout=30); time.sleep(1)
-        txt = txt or ''
+        SYN_DIAG['req'] += 1; head = (txt or '')[:80].replace('\n', ' '); txt = txt or ''; got = False
         old = {o['t']: o for o in c.get('obs', [])}
         for line in txt.splitlines():
             try: o = parse_synop(line)
-            except Exception as ex: print('SYNOP oʻqilmadi:', line[:60], ex, file=sys.stderr); continue
-            if o: old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=o['ww'])
+            except Exception as ex: print('SYNOP satri oʻqilmadi:', ex, file=sys.stderr); continue
+            if o: old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=o['ww']); got = True
+        if got: SYN_DIAG['ogimet'] += 1
         if not old:  # Ogimet boʻsh: NCEI (ISD) zaxirasi
-            for o in ncei_obs(s['wmo'], now): old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=None)
+            for o in ncei_obs(s['wmo'], now): old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=None); got = True
+            if got: SYN_DIAG['ncei'] += 1
+            elif len(SYN_DIAG['heads']) < 3: SYN_DIAG['heads'].append(head or '(javob yoʻq)')
         keep = [old[k] for k in sorted(old) if (now - P(k)).total_seconds() < 8 * 3600]
         cache[s['wmo']] = dict(fetched=iso(now), obs=keep)
+        if not keep: SYN_DIAG['empty'].append(s['wmo'])
     with open(cp + '.tmp', 'w', encoding='utf-8') as f: json.dump(cache, f, separators=(',', ':'), ensure_ascii=False)
     os.replace(cp + '.tmp', cp)
     return {w: [dict(o, t=P(o['t'])) for o in c['obs']] for w, c in cache.items() if c.get('obs')}
 
 def verify(stations, obs_by, home, cens, P, mv, now):
     """Har yurishda: modelning (blend qilinmagan) koʻrinishi va METAR faktini data/verify.csv ga yozadi -> chegaralarni sozlash uchun."""
-    path = D('data', 'verify.csv'); rows = []
+    path = D('data', 'verify.csv'); rows = []; rows_p = []
     if os.path.exists(path) and 'water_idx' not in open(path, encoding='utf-8').readline(): os.replace(path, D('data', 'verify_old.csv'))   # eski sarlavha
     new = not os.path.exists(path)
     for s in stations:
         o = obs_by.get(sid(s))
-        if not o or s.get('type', 'metar') != 'metar': continue
+        if not o: continue
         L = o[-1]
-        if (now - L['t']).total_seconds() > 3600: continue
+        if (now - L['t']).total_seconds() > (7200 if s.get('type') == 'synop' else 3600): continue
         h = home.get(sid(s)); i = next(iter(h)) if h else min(range(len(cens)), key=lambda k: hav(cens[k][1], cens[k][0], s['lat'], s['lon']))
         x = L['t'].timestamp(); p = P[i]; e = env(p, x, ts_g[0])
-        rows.append([iso(L['t']), sid(s), L['vis'], int(mv(p, x)), ' '.join(L.get('wx', [])) or '-', int(L.get('low', False)), round(lerp(ts_g[0], p['pr'], x), 2), round(lerp(ts_g[0], p['cl'], x)),
+        (rows_p if s.get('type') == 'synop' else rows).append([iso(L['t']), sid(s), L['vis'], int(mv(p, x)), ' '.join(L.get('wx', [])) or '-', int(L.get('low', False)), round(lerp(ts_g[0], p['pr'], x), 2), round(lerp(ts_g[0], p['cl'], x)),
                      *[('' if k not in e else round(e[k] - (lerp(ts_g[0], p['Td'], x) if k == 'tsx' else 0), 2)) for k in ('tsx', 'g', 'blh', 'sm', 'tpi', 'wpi')]])
-    seen = set()
-    if not new:
-        for l in open(path, encoding='utf-8'): seen.add(tuple(l.split(',')[:2]))
-    with open(path, 'a', encoding='utf-8') as f:
-        if new: f.write('t,icao,obs_vis,model_vis,obs_wx,obs_low_cloud,model_precip,model_cloud_low,ground_minus_dew,inversion_k_per_100m,blh_m,soil_moisture,tpi_m,water_idx\n')
-        for r in rows:
-            if (r[0], r[1]) not in seen: f.write(','.join(map(str, r)) + '\n')
+    hdr = 't,icao,obs_vis,model_vis,obs_wx,obs_low_cloud,model_precip,model_cloud_low,ground_minus_dew,inversion_k_per_100m,blh_m,soil_moisture,tpi_m,water_idx\n'
+    for pth, rr in ((path, rows), (PD('verify_synop.csv'), rows_p)):   # SYNOP qatorlari ochiq verify.csv ga tushmaydi
+        fresh = not os.path.exists(pth) or (pth == path and new); seen = set()
+        if not fresh:
+            for l in open(pth, encoding='utf-8'): seen.add(tuple(l.split(',')[:2]))
+        with open(pth, 'a', encoding='utf-8') as f:
+            if fresh: f.write(hdr)
+            for r in rr:
+                if (r[0], r[1]) not in seen: f.write(','.join(map(str, r)) + '\n')
 
 def update_stations():
     """python scripts/fetch_fog.py stations -> stations.json ni NOAA roʻyxati bilan toʻldiradi (mavjud yozuvlar oʻzgarmaydi, yangilari oxiriga qoʻshiladi)."""
     now = datetime.now(UTC); path = D('stations.json')
     stations = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     before = len(stations)
-    new = discover_synop(now, stations, cache_days=0)   # keshni chetlab, ISD roʻyxatini yangidan oladi
-    if new: stations += new; save_stations(stations)
+    new = discover_synop(now, stations, cache_days=0)   # keshni chetlab, ISD roʻyxatini yangidan oladi (natija faqat .private da)
+    stations += new
     c = lambda t: sum(1 for s in stations if s.get('type', 'metar') == t)
     print(f'stations.json: {before} -> {len(stations)} ta (+{len(new)}) | METAR: {c("metar")}, SYNOP: {c("synop")}')
-    for s in new: print('  +', s['wmo'], s['name'], s['lat'], s['lon'])
+
+def hide():
+    """python fetch_fog.py hide -> stations.json dagi SYNOP yozuvlarini .private/synop_stations.json ga koʻchiradi (ochiq faylda faqat METAR qoladi)."""
+    path = D('stations.json'); st = json.load(open(path, encoding='utf-8')); now = datetime.now(UTC)
+    syn = [x for x in st if x.get('type') == 'synop']; keep = [x for x in st if x.get('type') != 'synop']
+    cp = PD('synop_stations.json'); old = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else dict(stations=[])
+    have = {x['wmo'] for x in old['stations']}; old['stations'] += [x for x in syn if x['wmo'] not in have]; old['fetched'] = iso(now)
+    with open(cp, 'w', encoding='utf-8') as f: json.dump(old, f, ensure_ascii=False, separators=(',', ':'))
+    save_stations(keep); print(f'{len(syn)} ta SYNOP yozuvi {PRIV}/ ga koʻchirildi; stations.json da {len(keep)} ta METAR qoldi')
 
 def names():
     """python fetch_fog.py names -> har tuman: indeks, nom, joriy namuna nuqtasi (centers.json ni toʻldirish uchun)."""
@@ -581,8 +660,7 @@ def main():
     have = {s['icao'] for s in stations if s.get('icao')}
     stations += [s for k, s in found.items() if k not in have]
     new = discover_synop(now, stations)   # roʻyxatdagi stansiyalardan tashqari barcha faol SYNOP stansiyalar
-    if new:   # yangilarini stations.json ning oʻziga yonma-yon qoʻshib qoʻyamiz (eskilari oʻzgarmaydi) -> bitta fayl
-        stations += new; save_stations(stations)
+    stations += new   # SYNOP faqat xotirada va .private keshida: stations.json ga YOZILMAYDI
     cp = D('data', 'model.json'); cache = json.load(open(cp)) if os.path.exists(cp) else None
     model = fetch_model(cens, now, cache)
     mst = [s for s in stations if s.get('type', 'metar') == 'metar']; sst = [s for s in stations if s.get('type') == 'synop']
@@ -600,6 +678,10 @@ def main():
     n30 = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
     live_t = [n30 - timedelta(minutes=30 * k) for k in (4, 3, 2, 1, 0)]; fc_t = [n30 + timedelta(hours=k) for k in range(1, 13)]
     home = home_districts(feats, stations)
+    sb, n_cal = calib_bias(stations, obs_by, home, cens, P, ts, now)   # METAR+SYNOP T-Td bilan model quruqligini tuzatish
+    for p, v in zip(P, sb): p['sb'] = v
+    dt = district_temps(stations, obs_by, home, cens, P, ts, now)
+    print(f'T-Td kalibrlash: {n_cal} ta stansiya, tuzatma {min(sb):.2f}..{max(sb):.2f} K', file=sys.stderr)
     def mv(p, x):
         v = min(max(lerp(ts, p['vis'], x, True), 50), 1e4)
         return fogvis(v, lerp(ts, p['T'], x), lerp(ts, p['Td'], x), lerp(ts, p['rh'], x), lerp(ts, p['ws'], x), lerp(ts, p['pr'], x), lerp(ts, p['cl'], x), lerp(ts, p['wc'], x), env(p, x, ts))
@@ -612,6 +694,7 @@ def main():
     verify(stations, obs_by, home, cens, P, mv, now)
     metar = []
     for s in stations:
+        if s.get('type') == 'synop': continue   # SYNOP yopiq: modelga kiradi, xaritaga/fog.json ga chiqmaydi
         o = obs_by.get(sid(s))
         if not o and s.get('auto'): continue   # avto-topilgan, maʼlumoti yoʻq stansiya: xaritani ifloslantirmaydi
         if not o:  # METARsiz / maʼlumoti yopiq stansiya: faqat xaritada nuqta sifatida chiqadi
@@ -625,11 +708,13 @@ def main():
         for k in (3, 2, 1, 0):
             tg = L['t'] - timedelta(minutes=30 * k); n = min(o, key=lambda z: abs((z['t'] - tg).total_seconds()))
             hist.append(n['vis'] if abs((n['t'] - tg).total_seconds()) <= 1500 else (hist[-1] if hist else L['vis']))
-        metar.append(dict(icao=s['icao'], type='metar', name=s['name'], lat=s['lat'], lon=s['lon'], raw=L['raw'], t=iso(L['t']), vis=L['vis'], temp=L['temp'], dew=L['dew'], hist=hist))
-    stats = dict(total=len(stations), metar=len(mst), synop=len(sst), auto=sum(1 for s in stations if s.get('auto')),
+        metar.append(dict(icao=s['icao'], type='metar', name=s['name'], lat=s['lat'], lon=s['lon'], raw=L['raw'], t=iso(L['t']), vis=L['vis'], temp=None, dew=None, hist=hist))   # METAR harorati fog.json ga chiqmaydi: harorat dt (tuman) dan
+    stats = dict(total=len(mst), metar=len(mst), auto=sum(1 for s in mst if s.get('auto')),
                  with_data=sum(1 for m in metar if m['type'] in ('metar', 'synop')), no_data=sum(1 for m in metar if m['type'] == 'nodata'))
     print('Stansiyalar:', stats, file=sys.stderr)
-    out = dict(updated=iso(now), stats=stats, live=[frame(t) for t in live_t], fcst=[frame(t) for t in fc_t], metar=metar)
+    if sst: print(f"SYNOP: soʻrov {SYN_DIAG['req']}, Ogimet'dan {SYN_DIAG['ogimet']}, NCEI zaxirasidan {SYN_DIAG['ncei']}, maʼlumotsiz {len(SYN_DIAG['empty'])}; T-Td kalibrlashda {n_cal} ta stansiya", file=sys.stderr)
+    for h in SYN_DIAG['heads']: print('  Ogimet javobi (maʼlumotsiz stansiya):', h, file=sys.stderr)
+    out = dict(updated=iso(now), stats=stats, dt=dt, live=[frame(t) for t in live_t], fcst=[frame(t) for t in fc_t], metar=metar)
     os.makedirs(D('data'), exist_ok=True)
     for path, obj in ((cp, model), (D('data', 'fog.json'), out)):
         with open(path + '.tmp', 'w', encoding='utf-8') as f: json.dump(obj, f, separators=(',', ':'), ensure_ascii=False)
@@ -637,4 +722,4 @@ def main():
     print('tayyor:', len(feats), 'tuman,', sum(m['type'] == 'metar' for m in metar), 'METAR,', sum(m['type'] == 'nodata' for m in metar), 'maʼlumotsiz stansiya,', iso(now))
 
 if __name__ == '__main__':
-    update_stations() if sys.argv[1:] == ['stations'] else names() if sys.argv[1:] == ['names'] else geo() if sys.argv[1:] == ['geo'] else report() if sys.argv[1:] == ['report'] else main()
+    update_stations() if sys.argv[1:] == ['stations'] else hide() if sys.argv[1:] == ['hide'] else names() if sys.argv[1:] == ['names'] else geo() if sys.argv[1:] == ['geo'] else report() if sys.argv[1:] == ['report'] else main()
