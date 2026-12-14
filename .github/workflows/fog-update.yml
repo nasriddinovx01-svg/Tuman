@@ -17,6 +17,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Yopiq kesh (.private: SYNOP; repoga commit qilinmaydi)
+        uses: actions/cache@v4
+        with:
+          path: .private
+          key: private-${{ github.run_id }}
+          restore-keys: private-
       - name: Suv maʼlumoti tekshiruvi (data/water.json)
         run: |
           [ -f data/water.json ] && echo "water.json: $(du -k data/water.json | cut -f1) KB" || echo "::warning::data/water.json yoʻq: daryo/koʻl hisobga olinmaydi (prep_water.py ni ishga tushiring)"
