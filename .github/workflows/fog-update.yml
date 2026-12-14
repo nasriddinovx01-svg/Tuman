@@ -17,10 +17,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Maʼlumotni olish (METAR + Open-Meteo + SYNOP)
+      - name: Suv maʼlumoti tekshiruvi (data/water.json)
+        run: |
+          [ -f data/water.json ] && echo "water.json: $(du -k data/water.json | cut -f1) KB" || echo "::warning::data/water.json yoʻq: daryo/koʻl hisobga olinmaydi (prep_water.py ni ishga tushiring)"
+      - name: Maʼlumotni olish (METAR + Open-Meteo + SYNOP + relyef + suv)
         run: |
           mkdir -p data
           python scripts/fetch_fog.py
+      - name: Tuman nuqtalari, relyef va suv (faqat qoʻlda ishga tushirilganda)
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: python scripts/fetch_fog.py geo
       - name: Aniqlik hisoboti (model va METAR fakti)
         continue-on-error: true
         run: |
