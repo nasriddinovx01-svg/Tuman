@@ -45,14 +45,17 @@ def read_shp(path, bbox):
         while True:
             h = f.read(8)
             if len(h) < 8: break
-            ln = struct.unpack('>i', h[4:])[0] * 2; c = f.read(ln)
-            st = struct.unpack('<i', c[:4])[0]
-            if st in (3, 5, 13, 15, 23, 25):
+            ln = struct.unpack('>i', h[4:])[0] * 2; c = f.read(min(36, ln))   # avval faqat tur va chegara qutisi; tashqaridagilar oʻqilmasdan oʻtkaziladi (katta fayllarda tez)
+            st = struct.unpack('<i', c[:4])[0] if len(c) >= 4 else 0
+            if st in (3, 5, 13, 15, 23, 25) and len(c) == 36:
                 x0, y0, x1, y1 = struct.unpack('<4d', c[4:36])
-                if not (x1 < bbox[0] or x0 > bbox[2] or y1 < bbox[1] or y0 > bbox[3]):
+                if x1 < bbox[0] or x0 > bbox[2] or y1 < bbox[1] or y0 > bbox[3]: f.seek(ln - 36, 1)
+                else:
+                    c += f.read(ln - 36)
                     npart, npt = struct.unpack('<2i', c[36:44]); parts = list(struct.unpack(f'<{npart}i', c[44:44 + 4 * npart]))
                     o = 44 + 4 * npart; pts = struct.unpack(f'<{2 * npt}d', c[o:o + 16 * npt]); pts = list(zip(pts[0::2], pts[1::2]))
                     parts.append(npt); yield [pts[parts[k]:parts[k + 1]] for k in range(npart)], idx
+            else: f.seek(ln - len(c), 1)
             idx += 1
 
 def read_any(path, bbox, layer=None):
