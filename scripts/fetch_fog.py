@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """Tuman monitoringi: METAR + Open-Meteo -> data/fog.json (har 30 daqiqada).
 Faqat standart kutubxona. data/districts.json tartibi bilan bir xil tartibda ishlaydi."""
-import bisect, json, math, os, re, sys, time, urllib.parse, urllib.request
+import bisect, hashlib, json, math, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 D = lambda *p: os.path.join(ROOT, *p)
 UA = {'User-Agent': 'meteo-kuzatuv-fog/1.0'}
 R_INFL = 15.0   # km: METAR taʼsiri Gauss shaklida soʻnadi (exp(-(d/R)^2)); 3R dan uzoqda 0. Stansiya joylashgan tumanda vazn = 1
-NEAR_KM = 35.0  # km: yaqin stansiya bilan ishonchlilik tekshiruvi radiusi (blend)
+NEAR_KM = 15.0  # km: yaqin stansiya bilan ishonchlilik tekshiruvi radiusi (blend). Oldin 35 edi: tumanni ochiq aeroport 'oʻchirib' yuborardi
+NEAR_W = 0.3    # yaqin stansiya tomon tortish vazni (oldin 0.6)
+S_BIAS = 0.5    # K: model 2 m da vodiy/tun sharoitida quruqroq: T-Td ayirmasidan shuncha ayriladi (verify.csv bilan sozlang)
+DRY_S, DRY_RH = 3.0, 85
+TPI_BASIN, TPI_RIDGE = -40.0, 60.0   # m: atrofdan (5-10 km) shuncha pastda = sovuq havo toʻplanadigan pastlik; yuqorida = yonbagʻir/tepalik
+RW = 4.0        # km: suv taʼsiri masofasi (Gauss): exp(-(d/RW)^2)
+DZ0 = 250.0     # m: stansiya va tuman balandligi farqi shundan oshsa, METAR vazni kamayadi
+RING_KM = (5.0, 10.0)   # shundan quruq boʻlsa model koʻrinishi 5 km+ ga koʻtariladi
 TAU_H = 3.0     # soat: METAR taʼsiri prognozda shu tezlikda soʻnadi
 UTC = timezone.utc
 UZ_BBOX = '37.0,55.9,45.7,73.2'   # lat0,lon0,lat1,lon1: butun Oʻzbekiston (qoʻshni davlatlar ICAO boʻyicha saralanadi)
@@ -30,6 +37,39 @@ def polys(f):
 def cen(f):  # index.html dagi cen() bilan bir xil
     r = polys(f)[0][0]; xs = [p[0] for p in r]; ys = [p[1] for p in r]
     return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+
+def centroid(f):
+    """Eng katta poligonning yuza boʻyicha markazi (bbox oʻrtasidan yaxshiroq: notoʻgʻri shakldagi tumanlarda togʻga tushib qolmaydi)."""
+    best = max(polys(f), key=lambda pl: abs(ring_area(pl[0])))[0]
+    a = cx = cy = 0.0
+    for i in range(len(best)):
+        x0, y0 = best[i][0], best[i][1]; x1, y1 = best[(i + 1) % len(best)][0], best[(i + 1) % len(best)][1]
+        k = x0 * y1 - x1 * y0; a += k; cx += (x0 + x1) * k; cy += (y0 + y1) * k
+    if abs(a) < 1e-12: return cen(f)
+    return (cx / (3 * a), cy / (3 * a))
+
+def ring_area(r):
+    return sum(r[i][0] * r[(i + 1) % len(r)][1] - r[(i + 1) % len(r)][0] * r[i][1] for i in range(len(r))) / 2
+
+NAME_KEYS = ('name', 'NAME', 'Name', 'shapeName', 'NAME_2', 'name_uz', 'district', 'NAME_UZ')
+def fname(f):
+    p = f.get('properties') or {}
+    for k in NAME_KEYS:
+        if p.get(k): return str(p[k])
+    return None
+
+def sample_points(feats):
+    """Model va blend uchun nuqtalar: data/centers.json ({tuman nomi yoki indeks: [lon, lat]}) ustun, aks holda yuza markazi."""
+    cj = {}
+    for p in (D('data', 'centers.json'), D('centers.json')):
+        if os.path.exists(p):
+            try: cj = json.load(open(p, encoding='utf-8')); break
+            except ValueError: print('centers.json oʻqilmadi', file=sys.stderr)
+    out = []
+    for i, f in enumerate(feats):
+        c = cj.get(fname(f) or '') or cj.get(str(i))
+        out.append(tuple(c) if c and len(c) == 2 else centroid(f))
+    return out
 
 sid = lambda s: s.get('icao') or s['wmo']
 
@@ -123,6 +163,8 @@ def probe_extra():
 
 def fetch_model(cens, now, cache):
     hour = now.strftime('%Y-%m-%dT%H')
+    sig = hashlib.md5(','.join(f'{c[0]:.3f},{c[1]:.3f}' for c in cens).encode()).hexdigest()[:12]
+    if cache and cache.get('sig') != sig: cache = None   # tuman nuqtalari oʻzgargan: eski model mos emas
     if cache and cache.get('hour') == hour and len(cache.get('pts', [])) == len(cens) and 'okvars' in cache and 'wc' in cache['pts'][0]: return cache
     okvars = cache['okvars'] if cache and 'okvars' in cache else probe_extra()
     want = dict(BASE, **{k: EXTRA[k] for k in okvars})
@@ -140,7 +182,7 @@ def fetch_model(cens, now, cache):
     if pts is None or len(pts) != len(cens):
         if cache and 'okvars' in cache: print('Open-Meteo ishlamadi, eski kesh ishlatildi', file=sys.stderr); return cache
         sys.exit('Open-Meteo maʼlumoti olinmadi')
-    return dict(hour=hour, times=times, pts=pts, elev=elev, okvars=okvars)
+    return dict(hour=hour, times=times, pts=pts, elev=elev, okvars=okvars, sig=sig)
 
 def fill(v, dflt):
     v = list(v); last = next((x for x in v if x is not None), dflt)
@@ -167,29 +209,38 @@ def env(p, x, tt):
         if ser and dz >= 250: o['g'] = (lerp(tt, ser, x) - lerp(tt, p['T'], x)) / dz * 100; break   # K/100 m; >0 = inversiya
     if p.get('blh'): o['blh'] = lerp(tt, p['blh'], x)
     if p.get('sm'): o['sm'] = lerp(tt, p['sm'], x)
+    if p.get('tpi') is not None: o['tpi'] = p['tpi']   # relyef: pastlik/tepalik
+    if p.get('wpi') is not None: o['wpi'] = p['wpi']   # daryo/koʻl/kanal yaqinligi
     return o
 
 def fogvis(v, T, Td, rh, ws, pr=0, cl=0, wc=0, e=None):
     """Model koʻrinishini tuzatish: asosiy qoidalar + yogʻin + past bulut + yer harorati / inversiya / chegara qatlam."""
-    e = e or {}; s = T - Td
+    e = e or {}
+    bias = S_BIAS + (0.3 if e.get('tpi', 0) <= TPI_BASIN else 0.0) + (0.3 if e.get('wpi', 0) >= 0.3 else 0.0)   # pastlik va suv yaqinligi: model quruqligi kattaroq
+    s = max(0.0, T - Td - bias)
     if pr >= 0.2 or wc >= 51: return max(v, 2000)           # yogʻin: namlik tuman emas; xom model koʻrinishi (masalan 116 m) ishonchsiz
     if wc in (45, 48): return min(v, 800)                   # modelning oʻzi tuman deydi
     cap = None
     if cl >= 80:
         if s <= 0.5 and rh >= 98 and ws <= 2: cap = 1500
     elif s <= 0.8 and rh >= 97 and ws <= 2.5: cap = 600
-    elif s <= 1.5 and rh >= 94 and ws <= 3.5: cap = 2500
+    elif s <= 1.5 and rh >= 94 and ws <= 3.0: cap = 800
+    elif s <= 2.0 and rh >= 92 and ws <= 3.5: cap = 2500
     pos = neg = 0
     if 'tsx' in e: pos += e['tsx'] <= Td + 0.3; neg += e['tsx'] >= Td + 2.5   # yer shudringdan sovuq / iliq
     if 'g' in e:   pos += e['g'] >= 0.0;        neg += e['g'] <= -0.5          # inversiya / kuchli aralashish
     if 'blh' in e: pos += e['blh'] <= 200;      neg += e['blh'] >= 600         # past / baland chegara qatlam
     if 'sm' in e:  pos += e['sm'] >= 0.30                                       # nam tuproq
+    if 'tpi' in e: pos += e['tpi'] <= TPI_BASIN; neg += e['tpi'] >= TPI_RIDGE   # pastlik / yonbagʻir-tepalik
+    if 'wpi' in e: pos += e['wpi'] >= 0.3                                       # daryo, koʻl, kanal yaqin
     if cap is not None:
         if neg >= 2 and pos == 0: return max(v, 5000)       # fizik belgilar qarshi: tuman chiqarilmaydi (xom qiymat ham koʻtariladi)
         if pos >= 2 and neg == 0: cap = max(200, cap * 0.6) # belgilar tasdiqlaydi: quyuqroq tuman
         return min(v, cap)
     if s <= 2.0 and rh >= 92 and ws <= 3.0 and cl < 80 and pos >= 3 and neg == 0: return min(v, 2500)   # qoidalar sezmagan, lekin belgilar kuchli
-    if v < 2500 and not (s <= 2.0 and rh >= 92 and ws <= 3.5): return max(v, 5000)   # tuman sharti bajarilmagan: modelning xom past koʻrinishiga ishonmaymiz
+    if v < 2500 and not (s <= 2.0 and rh >= 92 and ws <= 3.5):   # tuman sharti bajarilmagan
+        # Oldin har doim 5 km+ ga koʻtarilardi. Endi faqat havo haqiqatan quruq boʻlsa; chegaradagi holatda tumanchalikka (2.5 km) qadar
+        return max(v, 5000) if (s > DRY_S or rh < DRY_RH or ws > 5.0) else max(v, 2500)
     return v
 
 def pip(x, y, ring):
@@ -213,20 +264,125 @@ def blend(lm, t, c, stations, obs_by, live=False, i=None, home=None):
         o = obs_by.get(sid(s))
         if not o: continue
         ob = o[-1] if t >= o[-1]['t'] else min(o, key=lambda z: abs((z['t'] - t).total_seconds()))
-        d = hav(c[1], c[0], s['lat'], s['lon'])
+        d = hav(c[1], c[0], s['lat'], s['lon']); fz, dz = dz_fac(i, s)   # fz: balandlik farqi boʻyicha vazn (pastlik va yuqori stansiya bir havo qatlami emas)
         age = abs((t - ob['t']).total_seconds()) / 3600   # eskirgan METAR live kadrda ham toʻliq vazn olmaydi
-        wd = 1.0 if (home and i in home.get(sid(s), ())) else (math.exp(-(d / R_INFL) ** 2) if d <= 3 * R_INFL else 0.0)
+        wd = 1.0 if (home and i in home.get(sid(s), ())) else (math.exp(-(d / R_INFL) ** 2) * fz if d <= 3 * R_INFL else 0.0)
         w = math.exp(-age / TAU_H) * wd
         num += w * math.log10(max(min(ob['vis'], 1e4), 50)); den += w
-        if d <= NEAR_KM and age <= 1.5 and (near is None or d < near[0]): near = (d, ob['vis'])
+        if d <= NEAR_KM and age <= 1.5 and dz <= 150 and (near is None or d < near[0]): near = (d, ob['vis'])
     wt = min(1.0, den)
     # Tumanda oʻz stansiyasi yoʻq, model esa quyuq tuman desa-yu, yaqin (<=35 km) stansiya ochiq havo (>=5 km) koʻrsatsa: modelga toʻliq ishonmaymiz
     if wt < 0.5 and near and near[1] >= 5000 and lm < math.log10(1000):
-        lm = 0.4 * lm + 0.6 * math.log10(min(near[1], 1e4))
+        lm = (1 - NEAR_W) * lm + NEAR_W * math.log10(min(near[1], 1e4))
     if den < 1e-6: return lm
     return (1 - wt) * lm + wt * (num / den)
 
 def iso(t): return t.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+# ---------- RELYEF (Open-Meteo Elevation, Copernicus DEM) va SUV (data/water.json: HydroRIVERS + HydroLAKES + ixtiyoriy kanallar) ----------
+TERR = {'elev_d': None, 'elev_s': {}}
+
+def pts_sig(pts): return hashlib.md5(','.join(f'{c[0]:.3f},{c[1]:.3f}' for c in pts).encode()).hexdigest()[:12]
+
+def offset(lon, lat, km, brg):
+    b = math.radians(brg); return (lon + km * math.sin(b) / (111.32 * math.cos(math.radians(lat))), lat + km * math.cos(b) / 110.57)
+
+def elev_api(pts):
+    out = []
+    for i in range(0, len(pts), 100):
+        ch = pts[i:i + 100]
+        q = urllib.parse.urlencode(dict(latitude=','.join(f'{p[1]:.4f}' for p in ch), longitude=','.join(f'{p[0]:.4f}' for p in ch)))
+        txt = get('https://api.open-meteo.com/v1/elevation?' + q, tries=2, timeout=30)
+        try: el = json.loads(txt)['elevation'] if txt else None
+        except (ValueError, KeyError): el = None
+        if not el or len(el) != len(ch): return None
+        out += el; time.sleep(0.3)
+    return out
+
+def load_terrain(cens, stations):
+    """Har tuman nuqtasi uchun: balandlik va TPI (nuqta balandligi - atrofdagi 5/10 km halqalar oʻrtachasi; <0 = pastlik). Stansiya balandliklari ham. data/terrain.json da keshlanadi."""
+    cp = D('data', 'terrain.json'); sig = pts_sig(cens); c = {}
+    if os.path.exists(cp):
+        try: c = json.load(open(cp, encoding='utf-8'))
+        except ValueError: c = {}
+    d = c.get('d') if c.get('sig') == sig else None; es = c.get('s', {})
+    if d is None:
+        pts = []
+        for lo, la in cens:
+            pts.append((lo, la))
+            for r in RING_KM: pts += [offset(lo, la, r, b) for b in range(0, 360, 45)]
+        el = elev_api(pts); k = 1 + 8 * len(RING_KM)
+        if el:
+            d = []
+            for i in range(len(cens)):
+                v = el[i * k:(i + 1) * k]; ec = v[0]; rings = [v[1 + 8 * j:9 + 8 * j] for j in range(len(RING_KM))]
+                m = sum(sum(r) / len(r) for r in rings) / len(rings)
+                d.append(dict(e=round(ec), tpi=round(ec - m, 1), rel=round(max(v) - min(v))))
+        else: print('relyef olinmadi (Open-Meteo Elevation); relyefsiz davom etadi', file=sys.stderr)
+    miss = [s for s in stations if sid(s) not in es]
+    if miss:
+        el = elev_api([(s['lon'], s['lat']) for s in miss])
+        if el: es.update({sid(s): round(e) for s, e in zip(miss, el)})
+    if d or es:
+        os.makedirs(D('data'), exist_ok=True)
+        with open(cp + '.tmp', 'w', encoding='utf-8') as f: json.dump(dict(sig=sig, d=d, s=es), f, separators=(',', ':'))
+        os.replace(cp + '.tmp', cp)
+    TERR['elev_d'] = [x['e'] for x in d] if d else None; TERR['elev_s'] = es
+    return d
+
+def dz_fac(i, s):
+    ed, es = TERR.get('elev_d'), TERR['elev_s'].get(sid(s))
+    if ed is None or es is None or i is None or i >= len(ed): return 1.0, 0.0
+    dz = abs(ed[i] - es); return math.exp(-(dz / DZ0) ** 2), dz
+
+def _segs(c, w, closed, step=0.03):
+    n = len(c)
+    for i in range(n if closed else n - 1):
+        (x0, y0), (x1, y1) = c[i], c[(i + 1) % n]; k = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / step))
+        for j in range(k): yield (x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k, x0 + (x1 - x0) * (j + 1) / k, y0 + (y1 - y0) * (j + 1) / k, w)
+
+def load_water(cens):
+    """data/water.json (prep_water.py yaratadi) -> har tuman uchun {wpi: 0..1 suv yaqinligi indeksi, wd: eng yaqin suvgacha km}. Fayl yoʻq boʻlsa None."""
+    p = next((q for q in (D('data', 'water.json'), D('water.json')) if os.path.exists(q)), None)
+    if not p: print('data/water.json yoʻq: suv hisobga olinmaydi (prep_water.py ni ishga tushiring)', file=sys.stderr); return None
+    W = json.load(open(p, encoding='utf-8')); grid = {}; lakes = []
+    def add(sg):
+        for x0, y0, x1, y1, w in sg:
+            for k in {(math.floor(x0 * 4), math.floor(y0 * 4)), (math.floor(x1 * 4), math.floor(y1 * 4))}: grid.setdefault(k, []).append((x0, y0, x1, y1, w))
+    for r in W.get('rivers', []): add(_segs(r['c'], min(1.0, math.log10(1 + r['q']) / 2), False))
+    for l in W.get('lakes', []):
+        w = 0.6 if l['a'] < 1 else 0.8 if l['a'] < 10 else 1.0; xs = [q[0] for q in l['c']]; ys = [q[1] for q in l['c']]
+        lakes.append((min(xs), min(ys), max(xs), max(ys), l['c'], w)); add(_segs(l['c'], w, True))
+    for x in W.get('extra', []):
+        w = x.get('w', 0.5); add(_segs(x['c'], w, bool(x.get('poly'))))
+        if x.get('poly'):
+            xs = [q[0] for q in x['c']]; ys = [q[1] for q in x['c']]; lakes.append((min(xs), min(ys), max(xs), max(ys), x['c'], w))
+    out = []
+    for lo, la in cens:
+        kx, ky = 111.32 * math.cos(math.radians(la)), 110.57; wpi = 0.0; wd = 99.0
+        for l in lakes:
+            if l[0] <= lo <= l[2] and l[1] <= la <= l[3] and pip(lo, la, l[4]): wpi = max(wpi, l[5]); wd = 0.0
+        for gx in range(math.floor(lo * 4) - 1, math.floor(lo * 4) + 2):
+            for gy in range(math.floor(la * 4) - 1, math.floor(la * 4) + 2):
+                for x0, y0, x1, y1, w in grid.get((gx, gy), ()):
+                    ax, ay, bx, by = (x0 - lo) * kx, (y0 - la) * ky, (x1 - lo) * kx, (y1 - la) * ky
+                    dx, dy = bx - ax, by - ay; L = dx * dx + dy * dy
+                    t = 0.0 if L == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / L)); d = math.hypot(ax + t * dx, ay + t * dy)
+                    if d < wd: wd = d
+                    wpi = max(wpi, w * math.exp(-(d / RW) ** 2))
+        out.append(dict(wpi=round(wpi, 3), wd=round(wd, 1)))
+    return out
+
+def geo():
+    """python fetch_fog.py geo -> har tuman: balandlik, TPI, suv indeksi, eng yaqin suv (tekshirish uchun)."""
+    dp = next((q for q in (D('data', 'districts.json'), D('districts.json')) if os.path.exists(q)), None)
+    if not dp: sys.exit('districts.json topilmadi')
+    feats = json.load(open(dp, encoding='utf-8'))['features']; cens = sample_points(feats)
+    st = json.load(open(D('stations.json'), encoding='utf-8')) if os.path.exists(D('stations.json')) else []
+    t = load_terrain(cens, st) or [{}] * len(cens); w = load_water(cens) or [{}] * len(cens)
+    print('indeks nom | balandlik(m) TPI(m) relyef(m) | suv_indeksi eng_yaqin_suv(km)')
+    for i, f in enumerate(feats): print(i, fname(f), '|', t[i].get('e'), t[i].get('tpi'), t[i].get('rel'), '|', w[i].get('wpi'), w[i].get('wd'))
 
 # ---------- SYNOP (METARsiz meteostansiyalar, faqat fakt uchun) ----------
 
@@ -364,7 +520,7 @@ def fetch_synop(stations, now, per_run=80, min_age=3300):
 def verify(stations, obs_by, home, cens, P, mv, now):
     """Har yurishda: modelning (blend qilinmagan) koʻrinishi va METAR faktini data/verify.csv ga yozadi -> chegaralarni sozlash uchun."""
     path = D('data', 'verify.csv'); rows = []
-    if os.path.exists(path) and 'soil_moisture' not in open(path, encoding='utf-8').readline(): os.replace(path, D('data', 'verify_old.csv'))   # eski sarlavha
+    if os.path.exists(path) and 'water_idx' not in open(path, encoding='utf-8').readline(): os.replace(path, D('data', 'verify_old.csv'))   # eski sarlavha
     new = not os.path.exists(path)
     for s in stations:
         o = obs_by.get(sid(s))
@@ -374,12 +530,12 @@ def verify(stations, obs_by, home, cens, P, mv, now):
         h = home.get(sid(s)); i = next(iter(h)) if h else min(range(len(cens)), key=lambda k: hav(cens[k][1], cens[k][0], s['lat'], s['lon']))
         x = L['t'].timestamp(); p = P[i]; e = env(p, x, ts_g[0])
         rows.append([iso(L['t']), sid(s), L['vis'], int(mv(p, x)), ' '.join(L.get('wx', [])) or '-', int(L.get('low', False)), round(lerp(ts_g[0], p['pr'], x), 2), round(lerp(ts_g[0], p['cl'], x)),
-                     *[('' if k not in e else round(e[k] - (lerp(ts_g[0], p['Td'], x) if k == 'tsx' else 0), 2)) for k in ('tsx', 'g', 'blh', 'sm')]])
+                     *[('' if k not in e else round(e[k] - (lerp(ts_g[0], p['Td'], x) if k == 'tsx' else 0), 2)) for k in ('tsx', 'g', 'blh', 'sm', 'tpi', 'wpi')]])
     seen = set()
     if not new:
         for l in open(path, encoding='utf-8'): seen.add(tuple(l.split(',')[:2]))
     with open(path, 'a', encoding='utf-8') as f:
-        if new: f.write('t,icao,obs_vis,model_vis,obs_wx,obs_low_cloud,model_precip,model_cloud_low,ground_minus_dew,inversion_k_per_100m,blh_m,soil_moisture\n')
+        if new: f.write('t,icao,obs_vis,model_vis,obs_wx,obs_low_cloud,model_precip,model_cloud_low,ground_minus_dew,inversion_k_per_100m,blh_m,soil_moisture,tpi_m,water_idx\n')
         for r in rows:
             if (r[0], r[1]) not in seen: f.write(','.join(map(str, r)) + '\n')
 
@@ -393,6 +549,13 @@ def update_stations():
     c = lambda t: sum(1 for s in stations if s.get('type', 'metar') == t)
     print(f'stations.json: {before} -> {len(stations)} ta (+{len(new)}) | METAR: {c("metar")}, SYNOP: {c("synop")}')
     for s in new: print('  +', s['wmo'], s['name'], s['lat'], s['lon'])
+
+def names():
+    """python fetch_fog.py names -> har tuman: indeks, nom, joriy namuna nuqtasi (centers.json ni toʻldirish uchun)."""
+    dp = next((p for p in (D('data', 'districts.json'), D('districts.json')) if os.path.exists(p)), None)
+    if not dp: sys.exit('districts.json topilmadi')
+    feats = json.load(open(dp, encoding='utf-8'))['features']
+    for i, (f, c) in enumerate(zip(feats, sample_points(feats))): print(i, fname(f), f'{c[0]:.4f},{c[1]:.4f}', '(bbox:', '%.4f,%.4f)' % cen(f))
 
 def report():
     """python fetch_fog.py report -> tuman topish aniqligi (METAR vis<1000 = fakt)."""
@@ -412,7 +575,7 @@ def main():
     now = datetime.now(UTC)
     dp = next((p for p in (D('data', 'districts.json'), D('districts.json')) if os.path.exists(p)), None)
     if not dp: sys.exit('districts.json topilmadi (data/ papkasiga qoʻying)')
-    feats = json.load(open(dp, encoding='utf-8'))['features']; cens = [cen(f) for f in feats]
+    feats = json.load(open(dp, encoding='utf-8'))['features']; cens = sample_points(feats)
     stations = json.load(open(D('stations.json'), encoding='utf-8'))
     found, pre = discover_metar(now)   # barcha METAR avtomatik; stations.json dagi yozuv nomni ustidan bosadi
     have = {s['icao'] for s in stations if s.get('icao')}
@@ -430,6 +593,10 @@ def main():
     prep = lambda p: {k: (fill(v, DF0[k]) if k in DF0 else (fill(v, 0) if v and any(x is not None for x in v) else None)) for k, v in p.items()}
     P = [prep(p) for p in model['pts']]
     for p, el in zip(P, model.get('elev', [0] * len(P))): p['elev'] = el
+    terr = load_terrain(cens, stations); water = load_water(cens)   # relyef va suv (yoʻq boʻlsa model ularsiz ishlaydi)
+    for i, p in enumerate(P):
+        if terr: p['tpi'] = terr[i]['tpi']
+        if water: p['wpi'] = water[i]['wpi']
     n30 = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
     live_t = [n30 - timedelta(minutes=30 * k) for k in (4, 3, 2, 1, 0)]; fc_t = [n30 + timedelta(hours=k) for k in range(1, 13)]
     home = home_districts(feats, stations)
@@ -470,4 +637,4 @@ def main():
     print('tayyor:', len(feats), 'tuman,', sum(m['type'] == 'metar' for m in metar), 'METAR,', sum(m['type'] == 'nodata' for m in metar), 'maʼlumotsiz stansiya,', iso(now))
 
 if __name__ == '__main__':
-    update_stations() if sys.argv[1:] == ['stations'] else report() if sys.argv[1:] == ['report'] else main()
+    update_stations() if sys.argv[1:] == ['stations'] else names() if sys.argv[1:] == ['names'] else geo() if sys.argv[1:] == ['geo'] else report() if sys.argv[1:] == ['report'] else main()
