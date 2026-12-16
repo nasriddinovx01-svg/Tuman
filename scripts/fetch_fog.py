@@ -3,6 +3,7 @@
 Faqat standart kutubxona. Rejimlar: (boʻsh)=asosiy yurish | stations | hide | names | geo | report | score [--thr 1000] | tune data/districts.json tartibi bilan bir xil tartibda ishlaydi."""
 import bisect, hashlib, json, math, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
+import satfog
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRIV = '.private'   # SYNOP bilan bogʻliq hamma narsa shu yerda: fog.json, data/ va stations.json ga CHIQMAYDI; workflow uni actions/cache bilan saqlaydi
@@ -25,7 +26,7 @@ MODEL_TTL_H = 3.0   # model keshi: modellar ~6 soatda yangilanadi, shuning uchun
 MODEL_VER = 3       # kesh formati; oshirilsa kesh yangidan olinadi
 MODELS = tuple(m for m in os.environ.get('FOG_MODELS', 'ecmwf_ifs025,gfs_global,icon_global').split(',') if m)   # konsensus uchun qoʻshimcha modellar ('' = oʻchirish)
 HOLD = {x for x in os.environ.get('FOG_HOLDOUT', '').split(',') if x}   # faqat baholash uchun, kalibrlash/tuzatmaga kirmaydigan stansiyalar (masalan UZTT,UZSS)
-LONELY_W, AGREE_W = 0.6, 0.4   # konsensus: yolgʻiz model tumani / hamma boshqa modellar tumani tomon tortish
+LONELY_W, AGREE_W = 0.15, 0.4   # konsensus: yolgʻiz model tumani / hamma boshqa modellar tumani tomon tortish
 _F = lambda n: os.environ.get(n, '1') not in ('0', '', 'false', 'no')
 CONSENSUS = _F('FOG_CONSENSUS')
 GEOMEAN, TAU_ADAPT, NEWSIGNS, TREND_TAF, DIURN_ON = _F('FOG_GEOMEAN'), _F('FOG_TAU_ADAPTIVE'), _F('FOG_NEWSIGNS'), _F('FOG_TREND_TAF'), _F('FOG_DIURN')   # har biri 0 bilan oʻchiriladi
@@ -33,8 +34,11 @@ TAG = os.environ.get('FOG_TAG', '')   # shadow rejim: FOG_TAG=_new -> data/fog_n
 def PT(name): b, e = os.path.splitext(name); return PD(b + TAG + e)
 DF0 = {'vis': 1e4, 'T': 10, 'Td': 0, 'rh': 50, 'ws': 3, 'pr': 0, 'cl': 50, 'wc': 0}
 UTC = timezone.utc
-UZ_BBOX = '37.0,55.9,45.7,73.2'   # lat0,lon0,lat1,lon1: butun Oʻzbekiston (qoʻshni davlatlar ICAO boʻyicha saralanadi)
-ICAO_RE = r'UZ[A-Z]{2}'   # 2025-yil 2-oktyabrdan Oʻzbekiston ICAO kodlari UZxx (qoʻshni davlatlar avtomatik chiqib ketadi)
+UZ_BBOX = '36.5,55.5,46.5,74.0'
+NEIGH_KM = float(os.environ.get('FOG_NEIGH_KM', '120'))   # chet el stansiyasi tuman markazidan shu masofagacha olinadi
+UZC = []   # tuman markazlari (main to'ldiradi)
+near_uz = lambda la, lo: not UZC or min(hav(c[1], c[0], la, lo) for c in UZC) <= NEIGH_KM   # lat0,lon0,lat1,lon1: butun Oʻzbekiston (qoʻshni davlatlar ICAO boʻyicha saralanadi)
+ICAO_RE = r'(?:UZ|UC|UT|UA|OA)[A-Z]{2}'   # qo'shnilar ham; 2025-yil 2-oktyabrdan Oʻzbekiston ICAO kodlari UZxx (qoʻshni davlatlar avtomatik chiqib ketadi)
 
 def get(url, tries=3, timeout=40):
     for i in range(tries):
@@ -137,7 +141,9 @@ def discover_metar(now):
     for r in arr:
         icao = r.get('icaoId') or ''
         if not re.fullmatch(ICAO_RE, icao) or r.get('lat') is None or r.get('lon') is None: continue
-        found.setdefault(icao, dict(type='metar', icao=icao, name=r.get('name') or icao, lat=r['lat'], lon=r['lon']))
+        ext = not icao.startswith('UZ')
+        if ext and not near_uz(r['lat'], r['lon']): continue
+        found.setdefault(icao, dict(ext=ext, type='metar', icao=icao, name=r.get('name') or icao, lat=r['lat'], lon=r['lon']))
         for o in metar_lines(r.get('rawOb') or '', now):
             if o['icao'] == icao: obs.setdefault(icao, []).append(o)
     return found, obs
@@ -493,7 +499,7 @@ def discover_synop(now, stations, max_idle_days=180, cache_days=7):
     USAF = WMO+'0', WBAN = 99999 boʻlganlar olinadi; mavjud stansiya yoki METAR aeroportidan 3 km ichidagilar tashlab ketiladi.
     Natija data/synop_stations.json da 7 kun saqlanadi; internet boʻlmasa eski keshdan foydalaniladi."""
     import csv, io
-    cp = PD('synop_stations.json'); cache = None
+    cp = PD('synop_stations_v2.json'); cache = None
     if os.path.exists(cp):
         try: cache = json.load(open(cp, encoding='utf-8'))
         except ValueError: cache = None
@@ -508,9 +514,10 @@ def discover_synop(now, stations, max_idle_days=180, cache_days=7):
             for r in csv.DictReader(io.StringIO(txt)):
                 n_all += 1; n_uz += r.get('CTRY') == 'UZ'
                 try:
-                    if r['CTRY'] != 'UZ' or r['WBAN'] != '99999' or not r['USAF'].isdigit() or len(r['USAF']) != 6 or r['USAF'][-1] != '0': continue
+                    if r['CTRY'] not in ('UZ', 'KG', 'TI', 'KZ', 'TX', 'AF') or r['WBAN'] != '99999' or not r['USAF'].isdigit() or len(r['USAF']) != 6 or r['USAF'][-1] != '0': continue
                     if (r['END'] or '0') < lim: continue
                     la, lo = float(r['LAT']), float(r['LON'])
+                    if r['CTRY'] != 'UZ' and not near_uz(la, lo): continue
                 except (KeyError, ValueError): continue
                 found.append(dict(type='synop', wmo=r['USAF'][:5], name=(r['STATION NAME'] or r['USAF'][:5]).title() + ' (meteostansiya)', lat=la, lon=lo, auto=True))
             print(f'ISD: jami {n_all} qator, CTRY=UZ: {n_uz} ta, filtrdan oʻtdi: {len(found)} ta', file=sys.stderr)
@@ -752,7 +759,8 @@ def fogvis2(v, T, Td, rh, ws, pr=0, cl=0, wc=0, e=None):
     if wc in (45, 48): return min(v, 800), 3                   # modelning oʻzi tuman deydi
     cap = None
     if cl >= 80:
-        if s <= 0.5 and rh >= 98 and ws <= 2: cap = 1500
+        if s <= 0.5 and rh >= 98 and ws <= 2.5: cap = 800     # past bulut ostida ham quyuq tuman mumkin
+        elif s <= 1.0 and rh >= 95 and ws <= 3.0: cap = 1500
     elif s <= 0.8 and rh >= 97 and ws <= 2.5: cap = 600
     elif s <= 1.5 and rh >= 94 and ws <= 3.0: cap = 800
     elif s <= 2.0 and rh >= 92 and ws <= 3.5: cap = 2500
@@ -792,7 +800,7 @@ def adaptive_tau(p, ts, x, vis):
     if e.get('sw', 0.0) >= 300 and e.get('g', -9.0) < 0.0: tau -= 1.5
     return max(TAU_MIN, min(TAU_MAX, tau))
 
-def make_corrector(stations, obs_by, home, cens, P, ts, modelvis, taf=None):
+def make_corrector(stations, obs_by, home, cens, P, ts, modelvis, taf=None, now_ts=0):
     """Kuzatuvni modelga ARALASHTIRMAYDI, balki tuzatma sifatida qoʻshadi: xato = log(kuzatuv) - log(model, kuzatuv vaqtida);
     u tumanlarga masofa boʻyicha tarqatiladi va adaptiv tau bilan soʻnadi. Model tumanning keyinroq paydo boʻlishini koʻrsatsa, shu saqlanadi.
     Qoʻshimcha: METAR TREND va TAF pseudo-kuzatuv sifatida (oynasi ichida)."""
@@ -814,7 +822,7 @@ def make_corrector(stations, obs_by, home, cens, P, ts, modelvis, taf=None):
         return memo[key]
     def pseudo(k, x):
         out = []
-        if not TREND_TAF: return out
+        if not TREND_TAF or x <= now_ts: return out   # jonli kadrga bashorat aralashmaydi
         for tr in obs_by[k][-1].get('trend') or ():
             if tr['t0'] <= x <= tr['t1']: out.append((tr['vis'], 0.6 if tr['kind'] == 'BECMG' else 0.3))
         for g in (taf or {}).get(k, ()):
@@ -982,6 +990,7 @@ def main():
     if not dp: sys.exit('districts.json topilmadi (data/ papkasiga qoʻying)')
     feats = json.load(open(dp, encoding='utf-8'))['features']; cens = sample_points(feats)
     stations = json.load(open(D('stations.json'), encoding='utf-8'))
+    UZC[:] = cens
     found, pre = discover_metar(now)   # barcha METAR avtomatik; stations.json dagi yozuv nomni ustidan bosadi
     have = {s['icao'] for s in stations if s.get('icao')}
     stations += [s for k, s in found.items() if k not in have]
@@ -1024,29 +1033,52 @@ def main():
             vv = fogvis(min(max(lerp(tm, q['vis'], x, True), 50), 1e4), lerp(tm, q['T'], x), lerp(tm, q['Td'], x), lerp(tm, q['rh'], x), lerp(tm, q['ws'], x), lerp(tm, q['pr'], x), lerp(tm, q['cl'], x), lerp(tm, q['wc'], x), st)
             n += 1; nf += vv < 1000
         return nf, n
+    nts = now.timestamp(); sat, ens = {}, None
+    if _F('FOG_SAT'):
+        try: sat = satfog.load_sat(PT('sat.json'), satfog.district_pixels(feats, polys, pip, cens), cens, nts, PD('sat_last.png'))
+        except Exception as ex: print('yo‘ldosh ishlamadi:', ex, file=sys.stderr)
+    if _F('FOG_ENS'): ens = satfog.load_ens(PD('ens.json'), cens, nts)
+    print(f'yo‘ldosh tasvirlari: {len(sat)} | ansambl: {"bor" if ens else "yo‘q"}', file=sys.stderr)
+    def humid(i, x): return lerp(ts, P[i]['rh'], x) >= 90 and lerp(ts, P[i]['ws'], x) <= 3.5 and lerp(ts, P[i]['pr'], x) < 0.2
     def pre_obs(i, x):   # kuzatuvsiz yakuniy model: qoidalar + konsensus -> (koʻrinish, qoidalarsiz-konsensussiz qiymat, tuman ulushi, belgi balansi)
         v, sig = mv2(P[i], x); v0 = v; nf, n = cons(i, x); pf = (nf + (v < 1000)) / (n + 1) if n else None
         if n >= 2:
             if v < 1000 and nf == 0: v = pull(v, 2500, LONELY_W)    # yolgʻiz model tuman deydi (masalan, Chust): ishonchsiz
             elif v >= 1000 and nf == n: v = pull(v, 800, AGREE_W)   # hamma boshqa modellar tuman deydi
+        pe = satfog.ens_at(ens, i, x)
+        if pe is not None:
+            if pe >= 0.3 and v >= 1000 and humid(i, x): v = pull(v, 800, 0.5 * pe)
+            elif pe == 0 and v < 1000: v = pull(v, 2000, 0.15)
         return v, v0, pf, sig
-    corr = make_corrector(stations, obs_use, home, cens, P, ts, lambda i, x: pre_obs(i, x)[0], taf)
+    corr = make_corrector(stations, obs_use, home, cens, P, ts, lambda i, x: pre_obs(i, x)[0], taf, now.timestamp())
     def frame(t):
         x = t.timestamp(); cells = []
         for i, (c, p) in enumerate(zip(cens, P)):
             v, v0, pf, sig = pre_obs(i, x); lv, wt = corr(math.log10(max(v, 50)), t, c, i)
+            frac, sw_ = satfog.sat_at(sat, i, x, nts)
+            lv = math.log10(max(50, satfog.apply_sat(10 ** lv, frac, sw_, humid(i, x), wt)))
             cf = 50 + 10 * max(-3, min(3, sig)) + (0 if pf is None else (pf - 0.5) * 30)   # ishonchlilik 5..95: belgilar + konsensus; kuzatuv boʻlsa 90 ga yaqinlashadi
             cf = int(round(max(5, min(95, cf)) * (1 - wt) + 90 * wt))
             cells.append((int(round(10 ** lv)), int(round(v)), int(round(raw_vis(p, x))), pf, cf))
         fr = dict(t=iso(t), d=[z[0] for z in cells], c=[z[4] for z in cells])
+        fr['s'] = [-1 if a[0] is None or a[1] <= 0 else int(round(a[0] * 100)) for a in (satfog.sat_at(sat, i, x, nts) for i in range(len(cens)))]
+        fr['e'] = [-1 if a is None else int(round(a * 100)) for a in (satfog.ens_at(ens, i, x) for i in range(len(cens)))]
         if MP: fr['p'] = [-1 if z[3] is None else int(round(z[3] * 100)) for z in cells]
         return fr, cells
     live = [frame(t) for t in live_t]; fc = [frame(t) for t in fc_t]
     verify(stations, obs_by, home, cens, P, mv, now, cons)
     archive_obs(stations, obs_by, now); archive_fcst(stations, obs_by, home, cens, fc, now, n30)
+    if sat:
+        rows = []
+        for s in stations:
+            i = _near_i(s, home, cens)
+            for o in obs_by.get(sid(s), []):
+                k = min(sat, key=lambda z: abs(z - o['t'].timestamp()))
+                if abs(k - o['t'].timestamp()) <= 900 and sat[k][i][1]: rows.append((iso(o['t']), sid(s), o['vis'], *sat[k][i][1]))
+        satfog.log_verify(PT('sat_verify.csv'), rows)
     metar = []
     for s in stations:
-        if s.get('type') == 'synop': continue   # SYNOP yopiq: modelga kiradi, xaritaga/fog.json ga chiqmaydi
+        if s.get('type') == 'synop' or s.get('ext'): continue   # chet el METAR va SYNOP yopiq: modelga kiradi, xaritaga/fog.json ga chiqmaydi
         o = obs_by.get(sid(s))
         if not o and s.get('auto'): continue   # avto-topilgan, maʼlumoti yoʻq stansiya: xaritani ifloslantirmaydi
         if not o:  # METARsiz / maʼlumoti yopiq stansiya: faqat xaritada nuqta sifatida chiqadi
@@ -1070,4 +1102,4 @@ def main():
     print('tayyor:', len(feats), 'tuman,', sum(m['type'] == 'metar' for m in metar), 'METAR,', sum(m['type'] == 'nodata' for m in metar), 'maʼlumotsiz stansiya,', iso(now))
 
 if __name__ == '__main__':
-    update_stations() if sys.argv[1:] == ['stations'] else hide() if sys.argv[1:] == ['hide'] else names() if sys.argv[1:] == ['names'] else geo() if sys.argv[1:] == ['geo'] else report() if sys.argv[1:] == ['report'] else score() if sys.argv[1:2] == ['score'] else tune() if sys.argv[1:] == ['tune'] else main()
+    satfog.tune(PT('sat_verify.csv')) if sys.argv[1:] == ['sattune'] else update_stations() if sys.argv[1:] == ['stations'] else hide() if sys.argv[1:] == ['hide'] else names() if sys.argv[1:] == ['names'] else geo() if sys.argv[1:] == ['geo'] else report() if sys.argv[1:] == ['report'] else score() if sys.argv[1:2] == ['score'] else tune() if sys.argv[1:] == ['tune'] else main()
