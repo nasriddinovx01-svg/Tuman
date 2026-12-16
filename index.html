@@ -226,29 +226,24 @@ function updLab(){dlab.forEach((o,j)=>{const a=map.latLngToContainerPoint(o.b.ge
  const ok=(fl==null||reg[j]===fl)&&c.x-a.x>Math.max(o.w,46)*1.15&&c.y-a.y>30;e.style.display=ok?'':'none';if(ok)e.querySelector('b').textContent=vf(frames[k].d[j])})}
 map.on('zoomend moveend',updLab);
 const zs=()=>$('#map').classList.toggle('zs',map.getZoom()<7);map.on('zoomend',zs);zs();
-/* ---- tuman maydoni: tuman markazlaridagi koʻrinish log shkalada Gauss vaznlari bilan interpolyatsiya qilinadi, hudud chegarasiga bogʻlanmaydi ---- */
-const FZ=(()=>{const P=(lo,la)=>{const q=L.CRS.EPSG3857.project(L.latLng(la,lo)),p=L.CRS.EPSG3857.transformation.transform(q,1);return[p.x,p.y]},
- D=DF.map(f=>polys(f).map(pl=>pl.map(r=>r.map(([lo,la])=>P(lo,la))))),C=cens.map(([lo,la])=>P(lo,la));
+/* ---- tuman zonasini kengaytirish: qiymat kamaymaydi, har bir tuman oʻz chegarasidan tashqariga yoyiladi; chetga borgan sari daraja bittadan pasayadi ---- */
+const BUF=20,STP=12; /* km: asosiy kengayish va har bir pastroq daraja uchun qoʻshimcha */
+const FZ=(()=>{const E3=L.CRS.EPSG3857,P=([lo,la])=>{const p=E3.transformation.transform(E3.project(L.latLng(la,lo)),1);return[p.x,p.y]},
+ D=DF.map(f=>polys(f).map(pl=>pl.map(r=>r.map(P))));
  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;D.forEach(p=>p.forEach(pl=>pl[0].forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)})));
- const W=1080,H=Math.round(W*(y1-y0)/(x1-x0)),gw=361,gh=Math.round(360*H/W)+1,K=Math.min(12,C.length),
- SIG=35/30200,/* taʼsir radiusi ~35 km */ I=new Uint16Array(gw*gh*K),Wt=new Float32Array(gw*gh*K),d2=new Float64Array(C.length),ord=C.map((_,i)=>i);
- for(let i=0;i<gh;i++)for(let j=0;j<gw;j++){const x=x0+(x1-x0)*j/(gw-1),y=y0+(y1-y0)*i/(gh-1);C.forEach(([a,b],q)=>d2[q]=(a-x)**2+(b-y)**2);ord.sort((a,b)=>d2[a]-d2[b]);
-  let sum=0;const o=(i*gw+j)*K;for(let n=0;n<K;n++){const q=ord[n],w=Math.exp(-(d2[q]-d2[ord[0]])/(2*SIG*SIG));I[o+n]=q;Wt[o+n]=w;sum+=w}for(let n=0;n<K;n++)Wt[o+n]/=sum}
- const mk=r=>{const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');D.forEach((p,j)=>{if(r!=null&&reg[j]!==r)return;g.beginPath();p.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>g[q?'lineTo':'moveTo']((x-x0)/(x1-x0)*W,(y-y0)/(y1-y0)*H));g.closePath()}));g.fill('evenodd');g.lineWidth=1.5;g.stroke()});return g.getImageData(0,0,W,H).data},
- MK={},cache=new Map(),RGB=COL.map((h,i)=>i?[1,3,5].map(a=>parseInt(h.slice(a,a+2),16)):null);
- function img(i,r){const key=i+'|'+r;if(cache.has(key))return cache.get(key);const M=MK[r]||(MK[r]=mk(r)),v=frames[i].d,lg=v.map(x=>x==null?null:Math.log(Math.max(50,Math.min(1e4,x)))),G=new Float32Array(gw*gh);
-  for(let c=0;c<gw*gh;c++){let a=0,w=0;for(let n=0;n<K;n++){const l=lg[I[c*K+n]];if(l==null)continue;a+=l*Wt[c*K+n];w+=Wt[c*K+n]}G[c]=w?a/w:Math.log(1e4)}
-  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d'),im=g.createImageData(W,H),d=im.data;
-  for(let py=0;py<H;py++){const fy=py*(gh-1)/(H-1),a=Math.min(gh-2,fy|0),t=fy-a;for(let px=0;px<W;px++){const o=(py*W+px)*4;if(!M[o+3])continue;const fx=px*(gw-1)/(W-1),b=Math.min(gw-2,fx|0),u=fx-b,q=a*gw+b,
-    c=cls(Math.exp((G[q]*(1-u)+G[q+1]*u)*(1-t)+(G[q+gw]*(1-u)+G[q+gw+1]*u)*t));if(!c)continue;d[o]=RGB[c][0];d[o+1]=RGB[c][1];d[o+2]=RGB[c][2];d[o+3]=M[o+3]}}
-  g.putImageData(im,0,0);if(cache.size>40)cache.delete(cache.keys().next().value);cache.set(key,cv);return cv}
- const un=(x,y)=>L.CRS.EPSG3857.unproject(L.CRS.EPSG3857.transformation.untransform(L.point(x,y),1));
+ const W=1080,H=Math.round(W*(y1-y0)/(x1-x0)),kpx=W/((x1-x0)*30200),cache=new Map();
+ const path=p=>{const a=new Path2D();p.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>a[q?'lineTo':'moveTo']((x-x0)/(x1-x0)*W,(y-y0)/(y1-y0)*H));a.closePath()}));return a},PT=D.map(path);
+ function img(i,r){const key=i+'|'+r;if(cache.has(key))return cache.get(key);const v=frames[i].d,cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d');
+  const all=new Path2D();PT.forEach((p,j)=>{if(r==null||reg[j]===r)all.addPath(p)});g.clip(all);g.lineJoin='round';
+  for(let lv=1;lv<=4;lv++){g.fillStyle=g.strokeStyle=COL[lv];PT.forEach((p,j)=>{const c=v[j]==null?0:cls(v[j]);if(c<lv)return;g.lineWidth=2*(BUF+STP*(c-lv))*kpx;g.stroke(p);g.fill(p)})}
+  if(cache.size>40)cache.delete(cache.keys().next().value);cache.set(key,cv);return cv}
+ const un=(x,y)=>E3.unproject(E3.transformation.untransform(L.point(x,y),1));
  return{img,x0,y0,x1,y1,W,H,bounds:[un(x0,y1),un(x1,y0)]}})();
 map.createPane('fog').style.zIndex=350;map.getPane('fog').style.pointerEvents='none';
 let fogL=null;
 function setFrame(i){k=i;const f=frames[i];updLab();
- const url=FZ.img(i,fl).toDataURL();if(fogL)fogL.setUrl(url);else fogL=L.imageOverlay(url,FZ.bounds,{pane:'fog',opacity:.9,interactive:false}).addTo(map);
- lays.forEach((l,j)=>{const h=fl!=null&&reg[j]!==fl;l.setStyle({fillOpacity:0,opacity:h?0:1})});
+ let ok=true;try{const url=FZ.img(i,fl).toDataURL();if(fogL)fogL.setUrl(url);else fogL=L.imageOverlay(url,FZ.bounds,{pane:'fog',opacity:.9,interactive:false}).addTo(map)}catch(e){ok=false;console.error(e)}
+ lays.forEach((l,j)=>{const c=cls(f.d[j]),h=fl!=null&&reg[j]!==fl;l.setStyle({fillColor:COL[c],fillOpacity:!ok&&!h&&c?.88:0,opacity:h?0:1})});
  rl.forEach((l,j)=>l.setStyle({opacity:fl==null||fl===j?1:0}));
  $('#clk').textContent=hm(f.t);const d=lt(f.t);$('#dt').textContent=`${d.getUTCDate()}-${MO[d.getUTCMonth()]} · ${utc(f.t)} UTC`;
  const fc=i>=LN;$('#kind').textContent=fc?'Prognoz':'Jonli';$('#mw').classList.toggle('fc',fc);$('#sg1').classList.toggle('on',!fc);$('#sg2').classList.toggle('on',fc);
