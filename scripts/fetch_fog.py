@@ -13,7 +13,7 @@ D = lambda *p: os.path.join(ROOT, *p)
 UA = {'User-Agent': 'meteo-kuzatuv-fog/1.0'}
 R_INFL = 15.0   # km: METAR taʼsiri Gauss shaklida soʻnadi (exp(-(d/R)^2)); 3R dan uzoqda 0. Stansiya joylashgan tumanda vazn = 1
 LIVE_H = int(os.environ.get('FOG_LIVE_H', '6'))   # soat: Jonli kuzatuv tarixi (30 daqiqalik kadrlar: LIVE_H*2+1 ta)
-LIVE_KM = float(os.environ.get('FOG_LIVE_KM', '80'))   # km: JONLI rejimda tuman qiymati faqat shu radiusdagi haqiqiy stansiya (METAR/SYNOP) dan olinadi; yoʻq boʻlsa -1 (maʼlumot yoʻq)
+LIVE_KM = float(os.environ.get('FOG_LIVE_KM', '1000'))   # km: JONLI rejimda stansiyasiz tuman qiymati haqiqiy stansiyalar (METAR/SYNOP) oraligʻida interpolyatsiya qilinadi; 1000 = chegara yoʻq, hamma tuman toʻladi (uzoq boʻlsa ishonchlilik kamayadi)
 R_WIDE = 40.0; W_FAR = 0.5; WIDE_KM = 80.0   # km: stansiyasiz tumanlarga kengaytirilgan tuzatma (oraliq muvofiqlashtirish)
 NEAR_KM = 15.0  # km: yaqin stansiya bilan ishonchlilik tekshiruvi radiusi (blend). Oldin 35 edi: tumanni ochiq aeroport 'oʻchirib' yuborardi
 NEAR_W = 0.3    # yaqin stansiya tomon tortish vazni (oldin 0.6)
@@ -1115,7 +1115,7 @@ def main():
             print('Fakt yoʻq:', sid(s), file=sys.stderr)
             metar.append(dict(icao=sid(s), type='nodata', name=s['name'], lat=s['lat'], lon=s['lon'], raw='', t=None, vis=None, temp=None, dew=None, hist=[])); continue
         L = o[-1]; hist = []
-        for k in (3, 2, 1, 0):
+        for k in range(LIVE_H * 2, -1, -1):
             tg = L['t'] - timedelta(minutes=30 * k); n = min(o, key=lambda z: abs((z['t'] - tg).total_seconds()))
             hist.append(n['vis'] if abs((n['t'] - tg).total_seconds()) <= 1500 else (hist[-1] if hist else L['vis']))
         metar.append(dict(icao=s['icao'], type='metar', name=s['name'], lat=s['lat'], lon=s['lon'], raw=L['raw'], t=iso(L['t']), vis=L['vis'], temp=None, dew=None, hist=hist))   # METAR harorati fog.json ga chiqmaydi: harorat dt (tuman) dan
