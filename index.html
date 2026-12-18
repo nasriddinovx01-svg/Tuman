@@ -188,7 +188,7 @@ const TD=(la,lo,m)=>{if(m){let v=stT(m);if(v==null)v=rawT(m.raw);if(v==null){con
 function cdata(m){const raw=m.raw||'',w=raw.match(/\b(\d{3}|VRB)(\d{2,3})(?:G\d+)?KT/),cl=raw.match(/\b(FEW|SCT|BKN|OVC)(\d{3})/),q=raw.match(/\bQ(\d{4})/),tr=(raw.match(/\b(NOSIG|BECMG|TEMPO)\b/)||[])[0],
  ph=[[/\bFZFG\b|\bFG\b/,'TUMAN','fog'],[/\bBR\b/,'SIYRAK TUMAN','fog'],[/\bSN\b/,'QOR','snow'],[/\bRA\b/,'YOMGʻIR','rain'],[/\bDZ\b/,'SHAMSHA','rain'],[/\bTS/,'MOMAQALDIROQ','storm'],[/\bHZ\b/,'XIRA','fog'],[/\b(DU|SA)\b/,'CHANG','fog']].find(x=>x[0].test(raw)&&!(/TUMAN/.test(x[1])&&cls(m.vis)===0)),
  c=cls(m.vis),cb=cl&&cl[1]!=='FEW',d=lt(m.t),hs=(m.hist||[]).slice(-13);
- return{m,tag:m.icao||'METAR',raw,hs,fc:fcast(m),cond:ph?ph[1]:c?NM[c].toUpperCase():cb?'BULUTLI':'OCHIQ',kind:ph?ph[2]:c?'fog':cb?'cloud':'sun',
+ return{m,tag:m.icao||'METAR',raw,hs,fc:fcast(m),cond:ph?ph[1]:c?NM[c].toUpperCase():cl?(cl[1]==='FEW'?'OZ BULUTLI':cl[1]==='SCT'?'QISMAN BULUTLI':cl[1]==='BKN'?'KOʻP BULUTLI':'BULUTLI'): /NSC|CAVOK|SKC/.test(raw)?'OCHIQ':m.vis<10000?'KOʻRINISH CHEKLANGAN':'OCHIQ',kind:ph?ph[2]:c?'fog':cl&&cl[1]!=='FEW'?'cloud':'sun',
  lbs:hs.map((_,i)=>hm(new Date(new Date(m.t).getTime()-(hs.length-1-i)*18e5))),hr:((hs.length-1)*.5).toString().replace('.',','),utcT:utc(m.t),
  title:(m.icao||'')+' · '+String(m.name||cn(m)).toUpperCase(),date:`${d.getUTCDate()}-${MO[d.getUTCMonth()]} · ${hm(m.t)} mahalliy`,
  visN:m.vis>=9999?'10+':m.vis>=1000?(m.vis/1000).toFixed(1).replace('.',','):''+Math.round(m.vis),visU:m.vis>=1000?'km':'metr',temp:TD(m.lat,m.lon,m),
