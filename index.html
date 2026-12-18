@@ -244,7 +244,10 @@ async function saveImg(D){const W=1080,P=[D.hs.length>1&&'h',D.fc&&'f',D.raw&&'r
    T(D.tag+' · '+D.utcT+' UTC',540,y+420,24,'#5b6b82','',6)});
   const bl=await new Promise(r=>cv.toBlob(r,'image/png'));if(!bl)throw new Error('PNG yaratilmadi');showPng(bl,(D.tag||'karta')+'_'+hm(D.m.t).replace(':','')+'.png');return}catch(e){console.error(e);showPng(null,'',e)}}}
 $('#xc').onclick=()=>{$('#ac').hidden=true};
-M.forEach(m=>L.marker([m.lat,m.lon],{icon:L.divIcon({className:'',html:`<div class="ap" style="--c:${AC(m.vis)}" role="button" title="${esc(m.icao||'')}"><b>✈︎</b><div class="al"><span>${esc(cd(m))}</span><em>${vf(m.vis)}</em></div></div>`,iconSize:[0,0]})}).addTo(map).on('click',()=>{setSel(m.lat,m.lon);card(m)}));
+const APM=[];M.forEach(m=>APM.push({m,mk:L.marker([m.lat,m.lon],{icon:L.divIcon({className:'',html:`<div class="ap" style="--c:${AC(m.vis)}" role="button" title="${esc(m.icao||'')}"><b>✈︎</b><div class="al"><span>${esc(cd(m))}</span><em>${vf(m.vis)}</em></div></div>`,iconSize:[0,0]})}).addTo(map).on('click',()=>{setSel(m.lat,m.lon);card(m)})}));
+/* aeroport tablichkasi (NMA 600 m ...): tanlangan vaqt kadriga qarab oʻzgaradi. Jonli: METAR tarixi (hist, oxirgi 6 soat, 30 daqiqalik); Prognoz: tablichka yashiriladi */
+const apV=(m,i)=>{if(i<LN){const h=m.hist||[],ix=h.length-1-(LN-1-i);if(i===LN-1)return m.vis;return ix>=0&&h[ix]!=null?h[ix]:null}const di=DF.findIndex(f=>inF([m.lon,m.lat],f));return di>=0?frames[i].d[di]:null};
+function updAP(i){APM.forEach(o=>{const e=o.mk.getElement();if(!e)return;e.style.display=i>=LN?'none':'';if(i>=LN)return;const v=apV(o.m,i),a=e.querySelector('.ap'),t=e.querySelector('em');if(!a||!t)return;if(v==null){a.style.setProperty('--c','#9aa3ad');t.textContent='—'}else{a.style.setProperty('--c',AC(v));t.textContent=vf(v)}})}
 /* tuman nomlari: faqat yaqinlashtirilganda, joy yetsa */
 const dlab=lays.map((l,j)=>{const t=nm(DF[j]),b=l.getBounds(),mk=L.marker(b.getCenter(),{icon:L.divIcon({className:'dn',html:`<span>${esc(t)}<b></b></span>`,iconSize:[0,0]}),interactive:false,keyboard:false}).addTo(map);return{mk,b,w:t.length*5.4+6}});
 function updLab(){dlab.forEach((o,j)=>{const a=map.latLngToContainerPoint(o.b.getNorthWest()),c=map.latLngToContainerPoint(o.b.getSouthEast()),e=o.mk.getElement();if(!e)return;
@@ -296,7 +299,7 @@ map.createPane('fog').style.zIndex=350;map.getPane('fog').style.pointerEvents='n
 let fogL=null;
 /* kartochka uchun: -1 yoki yoʻq boʻlsa qator chiqmaydi */
 const extra=(f,i)=>{const a=f.s?.[i],b=f.e?.[i];return(a>=0?` · yoʻldosh: past bulut ${a}%`:'')+(b>=0?` · GFS ansambli: tuman ehtimoli ${b}%`:'')};
-function setFrame(i){k=i;const f=frames[i];updLab();
+function setFrame(i){k=i;const f=frames[i];updLab();updAP(i);
  let ok=true;try{const url=FZ.img(i,fl).toDataURL();if(fogL)fogL.setUrl(url);else fogL=L.imageOverlay(url,FZ.bounds,{pane:'fog',opacity:.9,interactive:false}).addTo(map)}catch(e){ok=false;console.error(e)}
  lays.forEach((l,j)=>{const c=cls(f.d[j]),h=fl!=null&&reg[j]!==fl;l.setStyle({fillColor:COL[c],fillOpacity:!ok&&!h&&c?.88:0,opacity:h?0:1})});
  rl.forEach((l,j)=>l.setStyle({opacity:fl==null||fl===j?1:0}));
