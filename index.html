@@ -56,7 +56,7 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:16px;max-width:34
 #dr{width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff;margin:4px 0 8px}
 #sb{position:absolute;top:10px;left:52px;right:10px;z-index:650;display:flex;gap:6px}#sb #q{flex:1;min-width:0;width:auto;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,.25)}#sb #gps{flex:none;width:44px;border-radius:14px;border:1px solid var(--line);background:#fff;font-size:18px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 
-.lgd .h{font-weight:700;font-size:11px}.lgd .sc{display:grid;grid-template-columns:repeat(5,auto);gap:2px;text-align:center}.lgd .sc i{display:block;width:auto;height:10px;margin:0}
+.lgd .h{font-weight:700;font-size:11px}.lgd .sc{display:grid;grid-template-columns:repeat(6,auto);gap:2px;text-align:center}.lgd .sc i{display:block;width:auto;height:10px;margin:0}
 #res{position:absolute;top:46px;left:0;right:50px;background:#fff;border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.25);max-height:40vh;overflow:auto}#res:empty{display:none}
 #ac{position:absolute;z-index:700;left:50%;transform:translateX(-50%);top:58px;width:min(94%,380px);max-height:calc(100% - 150px);overflow:auto;border-radius:24px;box-shadow:0 8px 30px rgba(0,0,0,.4)}#ac[hidden]{display:none}
 @media(min-width:821px){#ac{left:12px;transform:none;top:62px}}
@@ -129,6 +129,8 @@ if(!fog){ /* namuna ma'lumot */
  {icao:'UZFN',name:'Namangan aeroporti',lat:40.985,lon:71.557,raw:'UZFN 110430Z 00000KT 2400 BR 04/03 Q1022 NOSIG',t:new Date(t0).toISOString(),vis:2400,temp:4,dew:3,hist:[1800,2000,2200,2400]}]};
  $('#demo').textContent='Namuna maʼlumot: data/fog.json topilmadi.'}
 const frames=[...fog.live,...fog.fcst],LN=fog.live.length,M=(fog.metar||[]).filter(m=>m.type!=='nodata'&&m.type!=='synop');
+/* Jonli kadrlarda haqiqiy stansiya yoʻq tumanlar: d=-1 → nd (maʼlumot yoʻq). d ni 10 km qilib qoʻyamiz (eski kod buzilmasin), xaritada esa kulrang koʻrsatiladi */
+frames.forEach(f=>{f.nd=f.d.map(v=>v==null||v<0);f.d=f.d.map((v,j)=>f.nd[j]?1e4:v)});
 const R_SYNOP=60; /* km: aeroport METARida harorat boʻlmasa, shu masofadagi eng yaqin yashirin SYNOP stansiyasi olinadi */
 const SY=[...(fog.synop||[]),...(fog.metar||[]).filter(m=>m.type==='synop')];
 const map=L.map('map',{zoomControl:false,attributionControl:false,zoomSnap:.25,minZoom:4}).setView([41.3,64.5],6);L.control.zoom({position:'topleft'}).addTo(map);
@@ -151,7 +153,7 @@ function wmDraw(){const s=map.getSize(),px=Math.round(s.x*.5),py=Math.round(s.y*
  c.globalCompositeOperation='source-over'}
 map.on('zoomstart',()=>{wmc.style.visibility='hidden'});map.on('moveend zoomend resize',()=>{wmDraw();wmc.style.visibility=''});wmDraw();
 const lgc=L.control({position:'bottomleft'});lgc.onAdd=()=>{const d=L.DomUtil.create('div','lgd'),
- sc=[['#d3c59f','Yoʻq','≥1 km'],[COL[1],'Kuchsiz','500–1000'],[COL[2],'Oʻrtacha','200–500'],[COL[3],'Kuchli','50–200'],[COL[4],'Juda kuchli','&lt;50 m']];
+ sc=[['#8d98a6','Maʼlumot','yoʻq'],['#d3c59f','Yoʻq','≥1 km'],[COL[1],'Kuchsiz','500–1000'],[COL[2],'Oʻrtacha','200–500'],[COL[3],'Kuchli','50–200'],[COL[4],'Juda kuchli','&lt;50 m']];
  d.innerHTML='<span class="h">Tuman · koʻrinish, m</span><div class="sc">'+sc.map(x=>`<span><i style="background:${x[0]}"></i>${x[1]}<br>${x[2]}</span>`).join('')+'</div>';L.DomEvent.disableClickPropagation(d);return d};lgc.addTo(map);
 const lga=L.control({position:'bottomright'});lga.onAdd=()=>{const d=L.DomUtil.create('div','lgd lga'),it=[['#2fa36b','5+'],['#d4a017','1,5–5'],['#e8750f','0,55–1,5'],['#d62f2f','0,2–0,55'],['#7b2fbe','&lt;0,2']];
  d.innerHTML='<span class="h">Aeroport, km</span>'+it.map(x=>`<div><b style="color:${x[0]}">✈︎</b> ${x[1]}</div>`).join('');L.DomEvent.disableClickPropagation(d);return d};lga.addTo(map);
@@ -186,7 +188,7 @@ const TD=(la,lo,m)=>{if(m){let v=stT(m);if(v==null)v=rawT(m.raw);if(v==null){con
  let v=modT(la,lo);if(v==null){const s=nearS(la,lo);v=s?s.t:null}return fT(v)};
 function cdata(m){const raw=m.raw||'',w=raw.match(/\b(\d{3}|VRB)(\d{2,3})(?:G\d+)?KT/),cl=raw.match(/\b(FEW|SCT|BKN|OVC)(\d{3})/),q=raw.match(/\bQ(\d{4})/),tr=(raw.match(/\b(NOSIG|BECMG|TEMPO)\b/)||[])[0],
  ph=[[/\bFZFG\b|\bFG\b/,'TUMAN','fog'],[/\bBR\b/,'SIYRAK TUMAN','fog'],[/\bSN\b/,'QOR','snow'],[/\bRA\b/,'YOMGʻIR','rain'],[/\bDZ\b/,'SHAMSHA','rain'],[/\bTS/,'MOMAQALDIROQ','storm'],[/\bHZ\b/,'XIRA','fog'],[/\b(DU|SA)\b/,'CHANG','fog']].find(x=>x[0].test(raw)&&!(/TUMAN/.test(x[1])&&cls(m.vis)===0)),
- c=cls(m.vis),cb=cl&&cl[1]!=='FEW',d=lt(m.t),hs=(m.hist||[]).slice(-5);
+ c=cls(m.vis),cb=cl&&cl[1]!=='FEW',d=lt(m.t),hs=(m.hist||[]).slice(-13);
  return{m,tag:m.icao||'METAR',raw,hs,fc:fcast(m),cond:ph?ph[1]:c?NM[c].toUpperCase():cb?'BULUTLI':'OCHIQ',kind:ph?ph[2]:c?'fog':cb?'cloud':'sun',
  lbs:hs.map((_,i)=>hm(new Date(new Date(m.t).getTime()-(hs.length-1-i)*18e5))),hr:((hs.length-1)*.5).toString().replace('.',','),utcT:utc(m.t),
  title:(m.icao||'')+' · '+String(m.name||cn(m)).toUpperCase(),date:`${d.getUTCDate()}-${MO[d.getUTCMonth()]} · ${hm(m.t)} mahalliy`,
@@ -202,12 +204,13 @@ function render(D){$('#sv').style.display='';
  ${D.raw?`<div class="pn"><div class="k">METAR maʼlumotlari</div><div class="sub" style="font-size:14px">${esc(D.tag)} · ${D.utcT} UTC</div><div class="tr"><div><span class="k">Shamol</span><b>${D.wind}</b><span class="sub">tugun</span></div><div><span class="k">Bulut</span><b>${D.cloud}</b><span class="sub">${D.cloudS}</span></div><div><span class="k">Bosim</span><b>${D.pres}</b><span class="sub">gPa</span></div></div><div class="k" style="margin-top:12px">${esc(D.hod)}</div></div>`:''}`;
  $('#sv').onclick=()=>saveImg(D);$('#ac').hidden=false;$('#ac').scrollTop=0}
 const vp=v=>[v>=9999?'10+':v>=1000?(v/1000).toFixed(1).replace('.',','):''+Math.round(v),v>=1000?'km':'metr'];
-function mdata(di,place,n){const f0=frames[LN-1],vis=f0.d[di],c=cls(vis),fr=frames.slice(0,LN).slice(-5),hs=fr.map(f=>f.d[di]),d=lt(f0.t),[a,u]=vp(vis);
+function mdata(di,place,n){const f0=frames[LN-1],vis=f0.d[di],c=cls(vis),fr=frames.slice(0,LN).slice(-13),hs=fr.map(f=>f.d[di]),d=lt(f0.t),[a,u]=vp(vis);
  return{m:{t:f0.t,vis},tag:'MODEL',raw:'',hs,fc:fcast({t:f0.t,vis},di),cond:c?NM[c].toUpperCase():'OCHIQ',kind:c?'fog':'sun',lbs:fr.map(f=>hm(f.t)),hr:((hs.length-1)*.5).toString().replace('.',','),utcT:utc(f0.t),
  title:place.toUpperCase(),date:`${d.getUTCDate()}-${MO[d.getUTCMonth()]} · ${hm(f0.t)} mahalliy`,visN:a,visU:u,temp:(()=>{let v=fog.dt?num(fog.dt[di]):null;if(v==null){const q=nearS(cens[di][1],cens[di][0]);v=q?q.t:null}return fT(v)})(),note:'Xarita (model) maʼlumoti'+extra(f0,di)+(n?` · eng yaqin METAR ${n.d.toFixed(0)} km`:'')}}
 function showAt(lat,lon,label){const di=DF.findIndex(f=>inF([lon,lat],f)),n=nearM(lat,lon),rg=di>=0&&reg[di]>=0?', '+nm(RF[reg[di]]):'',place=label?label.split(',')[0]:di>=0?nm(DF[di]):lat.toFixed(3)+', '+lon.toFixed(3);
  if(n&&n.d<=R_METAR){const D=cdata(n.m);D.title=(place+(label?'':rg)).toUpperCase();D.note='METAR maʼlumoti · '+(n.d<1?'shu joyda':n.d.toFixed(1)+' km');D.tag='METAR';return render(D)}
  if(di<0){$('#acb').innerHTML='<div class="sub" style="padding:22px 40px 10px">Bu nuqta Oʻzbekiston hududidan tashqarida.</div>';$('#sv').style.display='none';$('#ac').hidden=false;return}
+ if(k<LN&&frames[k].nd&&frames[k].nd[di]){$('#acb').innerHTML='<div class="sub" style="padding:22px 40px 10px"><b>'+esc(place)+'</b><br>Bu hududda yaqin atrofda (≈80 km) haqiqiy kuzatuv stansiyasi yoʻq: Jonli maʼlumot mavjud emas.</div>';$('#sv').style.display='none';$('#ac').hidden=false;return}
  render(mdata(di,place+(label?'':rg),n))}
 const ld=s=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r(i);i.onerror=j;i.src=s});
 if(!CanvasRenderingContext2D.prototype.roundRect)CanvasRenderingContext2D.prototype.roundRect=function(x,y,w,h,r){r=Math.min(Array.isArray(r)?r[0]:r,w/2,h/2);this.moveTo(x+r,y);this.arcTo(x+w,y,x+w,y+h,r);this.arcTo(x+w,y+h,x,y+h,r);this.arcTo(x,y+h,x,y,r);this.arcTo(x,y,x+w,y,r);this.closePath()};
@@ -247,7 +250,7 @@ M.forEach(m=>L.marker([m.lat,m.lon],{icon:L.divIcon({className:'',html:`<div cla
 /* tuman nomlari: faqat yaqinlashtirilganda, joy yetsa */
 const dlab=lays.map((l,j)=>{const t=nm(DF[j]),b=l.getBounds(),mk=L.marker(b.getCenter(),{icon:L.divIcon({className:'dn',html:`<span>${esc(t)}<b></b></span>`,iconSize:[0,0]}),interactive:false,keyboard:false}).addTo(map);return{mk,b,w:t.length*5.4+6}});
 function updLab(){dlab.forEach((o,j)=>{const a=map.latLngToContainerPoint(o.b.getNorthWest()),c=map.latLngToContainerPoint(o.b.getSouthEast()),e=o.mk.getElement();if(!e)return;
- const ok=(fl==null||reg[j]===fl)&&c.x-a.x>Math.max(o.w,46)*1.15&&c.y-a.y>30;e.style.display=ok?'':'none';if(ok)e.querySelector('b').textContent=vf(frames[k].d[j])})}
+ const ok=(fl==null||reg[j]===fl)&&c.x-a.x>Math.max(o.w,46)*1.15&&c.y-a.y>30;e.style.display=ok?'':'none';if(ok)e.querySelector('b').textContent=frames[k].nd&&frames[k].nd[j]?'—':vf(frames[k].d[j])})}
 map.on('zoomend moveend',updLab);
 const zs=()=>$('#map').classList.toggle('zs',map.getZoom()<7);map.on('zoomend',zs);zs();
 /* ---- tuman yoyilishi: qoʻshni hududga qiymat masofa va balandlikka qarab interpolyatsiya qilinadi (pastlikka oson, tepaga qiyin); tumanli hududning oʻz qiymati oʻzgarmaydi ---- */
@@ -256,7 +259,7 @@ const DEMF=await J('dem.json','data/dem.json');
 if(!DEMF){console.warn('dem.json topilmadi: relyef hisobga olinmadi');$('#demo').textContent='dem.json topilmadi: tuman yoyilishida relyef hisobga olinmadi.'}
 const elev=(la,lo)=>{const d=DEMF;if(!d)return 0;const fi=Math.max(0,Math.min(d.nla-1.001,(la-d.lat0)/d.st)),fj=Math.max(0,Math.min(d.nlo-1.001,(lo-d.lon0)/d.st)),i=fi|0,j=fj|0,a=fi-i,b=fj-j,n=d.nlo,z=d.z;return z[i*n+j]*(1-a)*(1-b)+z[i*n+j+1]*(1-a)*b+z[(i+1)*n+j]*a*(1-b)+z[(i+1)*n+j+1]*a*b};
 const ZC=cens.map(([lo,la])=>elev(la,lo)),lgv=v=>Math.log(Math.max(10,Math.min(TOP_F,v==null?TOP_F:v)));
-frames.forEach(f=>{const src=f.d.slice();f.d=src.map((v,j)=>{let best=v==null?TOP_F:v;src.forEach((vs,q)=>{if(q===j||vs==null||vs>=1000)return;const de=km(cens[j][1],cens[j][0],cens[q][1],cens[q][0])+UPK*Math.max(0,ZC[j]-ZC[q]);if(de<RMAX)best=Math.min(best,Math.exp(lgv(vs)+(lgv(TOP_F)-lgv(vs))*Math.pow(de/RMAX,1.5)))});return best<(v==null?TOP_F:v)?Math.round(best/10)*10:v})});
+frames.forEach((f,fi)=>{if(fi<LN)return;/* Jonli kadrlar haqiqiy oʻlchovlar: yoyilmaydi */const src=f.d.slice();f.d=src.map((v,j)=>{let best=v==null?TOP_F:v;src.forEach((vs,q)=>{if(q===j||vs==null||vs>=1000)return;const de=km(cens[j][1],cens[j][0],cens[q][1],cens[q][0])+UPK*Math.max(0,ZC[j]-ZC[q]);if(de<RMAX)best=Math.min(best,Math.exp(lgv(vs)+(lgv(TOP_F)-lgv(vs))*Math.pow(de/RMAX,1.5)))});return best<(v==null?TOP_F:v)?Math.round(best/10)*10:v})});
 const FZ=(()=>{const E3=L.CRS.EPSG3857,T=E3.transformation,P=([lo,la])=>{const p=T.transform(E3.project(L.latLng(la,lo)),1);return[p.x,p.y]},un=(x,y)=>E3.unproject(T.untransform(L.point(x,y),1)),
  D=DF.map(f=>polys(f).map(pl=>pl.map(r=>r.map(P)))),C=cens.map(P);
  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;D.forEach(p=>p.forEach(pl=>pl[0].forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)})));
@@ -297,12 +300,13 @@ let fogL=null;
 const extra=(f,i)=>{const a=f.s?.[i],b=f.e?.[i];return(a>=0?` · yoʻldosh: past bulut ${a}%`:'')+(b>=0?` · GFS ansambli: tuman ehtimoli ${b}%`:'')};
 function setFrame(i){k=i;const f=frames[i];updLab();
  let ok=true;try{const url=FZ.img(i,fl).toDataURL();if(fogL)fogL.setUrl(url);else fogL=L.imageOverlay(url,FZ.bounds,{pane:'fog',opacity:.9,interactive:false}).addTo(map)}catch(e){ok=false;console.error(e)}
- lays.forEach((l,j)=>{const c=cls(f.d[j]),h=fl!=null&&reg[j]!==fl;l.setStyle({fillColor:COL[c],fillOpacity:!ok&&!h&&c?.88:0,opacity:h?0:1})});
+ lays.forEach((l,j)=>{const c=cls(f.d[j]),h=fl!=null&&reg[j]!==fl,n=!!(f.nd&&f.nd[j]);l.setStyle({fillColor:n?'#8d98a6':COL[c],fillOpacity:n&&!h?.5:(!ok&&!h&&c?.88:0),opacity:h?0:1})});
  rl.forEach((l,j)=>l.setStyle({opacity:fl==null||fl===j?1:0}));
  $('#clk').textContent=hm(f.t);const d=lt(f.t);$('#dt').textContent=`${d.getUTCDate()}-${MO[d.getUTCMonth()]} · ${utc(f.t)} UTC`;
  const fc=i>=LN;$('#kind').textContent=fc?'Prognoz':'Jonli';$('#mw').classList.toggle('fc',fc);$('#sg1').classList.toggle('on',!fc);$('#sg2').classList.toggle('on',fc);
  $('#bd').textContent=fc?`◔ Prognoz · +${i-LN+1} soat · ${hm(f.t)}`:`● Jonli · ${hm(f.t)}`;$('#sl').value=i}
 const sl=$('#sl');sl.max=frames.length-1;$('#sg1').style.flex=(LN-1)+' 1 0';$('#sg2').style.flex=(frames.length-LN)+' 1 0';$('#t0').textContent=hm(frames[0].t);$('#t1').textContent=hm(frames.at(-1).t);
+{const LH=(LN-1)/2;$('#sg1').textContent='Jonli · oxirgi '+LH+' soat';const lb=document.querySelector('[name=m][value=live]');if(lb&&lb.parentNode.lastChild)lb.parentNode.lastChild.textContent=' Jonli · oxirgi '+LH+' soat'}
 const tn=$('#tn');tn.style.left=(LN-1)/(frames.length-1)*100+'%';tn.textContent='hozir';
 sl.oninput=()=>{tok++;$('#play').textContent='▶';setFrame(+sl.value)};
 async function seq(a,b,ms,my){for(let i=a;i<=b;i++){if(tok!==my)return false;setFrame(i);await sleep(ms)}return tok===my}
@@ -455,7 +459,7 @@ const OX=7.3e6,OY=5e6,tp={},frm=()=>new Promise(r=>{let d=0;const f=()=>{d||(d=1
  rc=new MediaRecorder(cv.captureStream(30),mt?{mimeType:mt,videoBitsPerSecond:8e6}:{});const ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
  const intro=async(bg)=>{const DUR=4600,T0=performance.now(),cl=v=>Math.min(1,Math.max(0,v)),d0=lt(frames[a].t),
    dtxt=`${d0.getUTCDate()}-${MO[d0.getUTCMonth()]} · ${hm(frames[a].t)} – ${hm(frames[b].t)}`,
-   title=live?'Tuman holati · oxirgi 2 soat':'12 soatlik tuman prognozi',
+   title=live?'Tuman holati · oxirgi '+(LN-1)/2+' soat':'12 soatlik tuman prognozi',
    loc=sv==='all'||sv==='full'?'Oʻzbekiston':sv==='tahlil'?'Oʻzbekiston · hududlar boʻyicha':(SG[0].tag||'Oʻzbekiston');
   for(;;){const ms=performance.now()-T0,out=cl((DUR-ms)/800),al=dl=>cl((ms-dl)/450);
    g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.drawImage(bg,0,0);g.fillStyle='rgba(15,23,42,'+(.92*out).toFixed(3)+')';g.fillRect(0,0,W,H);
