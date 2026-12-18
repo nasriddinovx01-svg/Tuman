@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 WMS = 'https://view.eumetsat.int/geoserver/wms'
 BB = (55.5, 36.5, 74.0, 46.5); STEP = 0.04
 W, H = round((BB[2] - BB[0]) / STEP), round((BB[3] - BB[1]) / STEP)
-TH = dict(gr=float(os.environ.get('SAT_GR', 20)), g=float(os.environ.get('SAT_G', 130)), b=float(os.environ.get('SAT_B', 60)), rhi=float(os.environ.get('SAT_RHI', 50)))
+TH = dict(gr=float(os.environ.get('SAT_GR', 20)), g=float(os.environ.get('SAT_G', 130)), b=float(os.environ.get('SAT_B', 60)), rhi=float(os.environ.get('SAT_RHI', 50)),
+          dmin=float(os.environ.get('SAT_DMIN', 170)), dsat=float(os.environ.get('SAT_DSAT', 45)), dcy=float(os.environ.get('SAT_DCY', 20)))   # d*: kunduzgi (Natural Colour) chegaralar, boshlang'ich taxmin
+LAYER = dict(n='msg_iodc:rgb_fog', d='msg_iodc:rgb_natural')   # n = tun (Fog RGB), d = kunduz (Natural Colour RGB)
+SUN_DAY = float(os.environ.get('SAT_SUN_DAY', 8))   # Quyosh balandligi shundan baland bo'lsa kunduz rejimi; -3 dan past = tun; oralig'i (alacha) = ma'lumot yo'q
 
 def png_rgb(buf):
     """8 bitli, interlace'siz PNG (RGB/RGBA/palitra) -> (w, h, [(r,g,b,a)...])."""
@@ -45,9 +48,17 @@ def sun_elev(lat, lon, ts):
     ha = math.radians(15 * (d.hour + d.minute / 60 - 12) + lon); la = math.radians(lat)
     return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)))
 
-def classify(px, th=TH):
-    """1 = past bulut/tuman, 0 = ochiq, None = ko'rib bo'lmaydi (baland/sovuq bulut yoki ma'lumot yo'q)."""
+def classify(px, th=TH, mode='n'):
+    """1 = past bulut/tuman, 0 = ochiq, None = ko'rib bo'lmaydi (baland/sovuq bulut yoki ma'lumot yo'q).
+    mode 'd' (kunduz, Natural Colour): oq/och-kulrang (R~G~B, yorqin) = past suv buluti/tuman; jigarrang/yashil yer = ochiq;
+    zangori (R past) = qor/muz bulut: ajratib bo'lmaydi (None). Tuman va past bulutni yo'ldosh ajratolmaydi."""
     r, g, b, a = px
+    if mode == 'd':
+        if a < 128 or r + g + b < 30 or b - r >= th['dcy']: return None
+        mx, mn = max(r, g, b), min(r, g, b)
+        if mn >= th['dmin'] and mx - mn <= th['dsat']: return 1
+        if mx < th['dmin'] and (r - b >= 10 or g - b >= 10): return 0
+        return None
     if a < 128 or r + g + b < 30 or r < th['rhi'] or b < th['b']: return None
     return 1 if g >= th['g'] and g - r >= th['gr'] else 0
 
@@ -64,38 +75,42 @@ def district_pixels(feats, polys, pip, cens):
         out.append(idx)
     return out
 
-def download(ts):
-    q = dict(service='WMS', version='1.1.1', request='GetMap', layers='msg_iodc:rgb_fog', styles='', srs='EPSG:4326',
+def download(ts, layer=None):
+    q = dict(service='WMS', version='1.1.1', request='GetMap', layers=layer or LAYER['n'], styles='', srs='EPSG:4326',
              bbox=','.join(map(str, BB)), width=W, height=H, format='image/png',
              time=datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:00.000Z'))
     with urllib.request.urlopen(urllib.request.Request(WMS + '?' + urllib.parse.urlencode(q), headers={'User-Agent': 'meteo-kuzatuv-fog/1.0'}), timeout=60) as r:
         return r.read()
 
 def load_sat(path, pix, cens, now_ts, keep_png=None):
-    """Oxirgi ~2,5 soatlik tasvirlar -> {vaqt: [[past_bulut_ulushi | None, [r,g,b]] har tuman]}."""
+    """Oxirgi ~2,5 soatlik tasvirlar -> {vaqt: [[past_bulut_ulushi | None, [r,g,b], 'n'|'d'] har tuman]}.
+    Tunda Fog RGB, kunduzi Natural Colour RGB; alacha (Quyosh -3..+SUN_DAY) da ma'lumot yo'q."""
     try: cache = json.load(open(path, encoding='utf-8'))
     except (OSError, ValueError): cache = {}
     if cache.get('n') != len(pix) or cache.get('th') != TH: cache = dict(n=len(pix), th=TH, s={})
     last = int((now_ts - 1200) // 900 * 900); fails = 0
-    for ts in range(last, last - 10 * 900, -900):
+    for ts in range(last, last - 26 * 900, -900):
         if str(ts) in cache['s']: continue
-        if all(sun_elev(c[1], c[0], ts) > -3 for c in cens): continue   # kunduz/shom: Fog RGB yaroqsiz
-        try:
-            raw = download(ts); w, h, px = png_rgb(raw)
-            if (w, h) != (W, H): raise ValueError('o‘lcham mos emas')
-        except Exception as e:
-            print('yo‘ldosh:', e, file=sys.stderr); fails += 1
-            if fails >= 2: break
-            continue
-        if keep_png and ts == last: open(keep_png, 'wb').write(raw)
+        md = ['n' if sun_elev(c[1], c[0], ts) <= -3 else 'd' if sun_elev(c[1], c[0], ts) >= SUN_DAY else None for c in cens]
+        imgs = {}
+        for m in sorted(set(x for x in md if x)):
+            try:
+                raw = download(ts, LAYER[m]); w, h, px = png_rgb(raw)
+                if (w, h) != (W, H): raise ValueError('o‘lcham mos emas')
+                imgs[m] = px
+                if keep_png and ts == last: open(keep_png.replace('.png', f'_{m}.png'), 'wb').write(raw)
+            except Exception as e:
+                print(f'yo‘ldosh ({m}):', e, file=sys.stderr); fails += 1
+        if fails >= 2: break
+        if not imgs and any(md): continue
         row = []
-        for idx, c in zip(pix, cens):
-            if sun_elev(c[1], c[0], ts) > -3: row.append([None, None]); continue
-            cl = [classify(px[i]) for i in idx]; seen = [v for v in cl if v is not None]
+        for idx, c, m in zip(pix, cens, md):
+            if m not in imgs: row.append([None, None, m]); continue
+            px = imgs[m]; cl = [classify(px[i], TH, m) for i in idx]; seen = [v for v in cl if v is not None]
             rgb = [sorted(px[i][k] for i in idx)[len(idx) // 2] for k in range(3)]
-            row.append([round(sum(seen) / len(seen), 2) if len(seen) >= 0.6 * len(cl) else None, rgb])
+            row.append([round(sum(seen) / len(seen), 2) if len(seen) >= 0.6 * len(cl) else None, rgb, m])
         cache['s'][str(ts)] = row
-    cache['s'] = {k: v for k, v in cache['s'].items() if now_ts - int(k) < 10800}
+    cache['s'] = {k: v for k, v in cache['s'].items() if now_ts - int(k) < 23400}
     with open(path, 'w', encoding='utf-8') as f: json.dump(cache, f, separators=(',', ':'))
     return {int(k): v for k, v in cache['s'].items()}
 
@@ -159,17 +174,18 @@ def log_verify(path, rows):
         for r in rows:
             if (str(r[0]), str(r[1])) not in seen: f.write(','.join(map(str, r)) + '\n')
 
-def tune(path):
+def tune(path, mode='n'):
     R = [(float(r['obs_vis']) < 1000, (int(r['r']), int(r['g']), int(r['b']), 255)) for r in csv.DictReader(open(path, encoding='utf-8'))]
-    ne = sum(e for e, _ in R); print(f'qator: {len(R)}, tuman hodisasi: {ne}')
+    ne = sum(e for e, _ in R); print(f'qator: {len(R)}, tuman hodisasi: {ne} (rejim: {"kunduz" if mode == "d" else "tun"})')
     if ne < 30: print('ESLATMA: hodisa kam, tavsiya ishonchsiz')
     res = []
-    for gr in (0, 10, 20, 30, 45, 60):
-        for g in (90, 110, 130, 150, 170):
-            tp = fp = fn = 0
-            for ev, px in R:
-                c = classify(px, dict(TH, gr=gr, g=g))
-                if c is None: continue
-                tp += ev and c == 1; fp += c == 1 and not ev; fn += ev and c == 0
-            res.append((tp / (tp + fp + fn) if tp + fp + fn else 0, gr, g))
-    for s, gr, g in sorted(res, reverse=True)[:5]: print(f'CSI {s:.2f}: SAT_GR={gr} SAT_G={g}')
+    grid = [(dict(dmin=a, dsat=b_), f'SAT_DMIN={a} SAT_DSAT={b_}') for a in (150, 170, 190, 210) for b_ in (25, 45, 65)] if mode == 'd' else \
+           [(dict(gr=gr, g=g), f'SAT_GR={gr} SAT_G={g}') for gr in (0, 10, 20, 30, 45, 60) for g in (90, 110, 130, 150, 170)]
+    for kw, name in grid:
+        tp = fp = fn = 0
+        for ev, px in R:
+            c = classify(px, dict(TH, **kw), mode)
+            if c is None: continue
+            tp += ev and c == 1; fp += c == 1 and not ev; fn += ev and c == 0
+        res.append((tp / (tp + fp + fn) if tp + fp + fn else 0, name))
+    for sc, name in sorted(res, reverse=True)[:5]: print(f'CSI {sc:.2f}: {name}')
