@@ -1,9 +1,9 @@
 name: Tuman maʼlumotini yangilash
 on:
   schedule:
-    # Har 30 daqiqada, soatning 7 va 37-daqiqasida: METAR/SYNOP (:00 va :30 da chiqadi) tarqalib ulgurgan boʻladi.
-    # GitHub cron bir necha daqiqa kechikishi mumkin; shuning uchun :00/:30 ga yaqin emas, ataylab :07/:37.
-    - cron: '7,37 * * * *'
+    # Har soatning 10 va 40-daqiqasida: METAR/SYNOP (:00 va :30 da chiqadi) tarqalib ulgurgan boʻladi.
+    # GitHub cron bir necha daqiqa kechikishi mumkin; shuning uchun :00/:30 ga yaqin emas, ataylab :10/:40.
+    - cron: '10,40 * * * *'
   workflow_dispatch:
     inputs:
       rebuild_water:
