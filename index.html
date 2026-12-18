@@ -405,7 +405,7 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
  const lab=(S,f)=>{const{AP,LB,fs}=S;
   g.textAlign='center';g.lineWidth=3.5;g.strokeStyle='rgba(255,255,255,.85)';
   LB.forEach(o=>{const t=vf(f.d[o.j]);g.font=`600 ${fs}px sans-serif`;g.fillStyle='#3b2f1a';g.strokeText(o.t,o.cx,o.cy-2);g.fillText(o.t,o.cx,o.cy-2);g.font=`800 ${fs}px sans-serif`;g.fillStyle='#1d4f9c';g.strokeText(t,o.cx,o.cy+fs);g.fillText(t,o.cx,o.cy+fs)});
-  AP.forEach(o=>{const[x,y]=o.p,n=cd(o.m),v=vf(o.m.vis),c=AC(o.m.vis);g.textAlign='center';g.font='30px sans-serif';g.lineWidth=4;g.strokeStyle='#fff';g.strokeText('✈\uFE0E',x,y+8);g.fillStyle=c;g.fillText('✈\uFE0E',x,y+8);
+  AP.forEach(o=>{const[x,y]=o.p,n=cd(o.m),av=apV(o.m,frames.indexOf(f)),v=av==null?'—':vf(av),c=av==null?'#9aa3ad':AC(av);g.textAlign='center';g.font='30px sans-serif';g.lineWidth=4;g.strokeStyle='#fff';g.strokeText('✈\uFE0E',x,y+8);g.fillStyle=c;g.fillText('✈\uFE0E',x,y+8);
    g.font='bold 14px sans-serif';const nw=g.measureText(n).width,vw=g.measureText(v).width+12,w=nw+vw+14,px=x-w/2,py=y+16;g.fillStyle='rgba(255,255,255,.95)';g.strokeStyle=c;g.lineWidth=2;rr(px,py,w,20,10);g.fill();g.stroke();
    g.fillStyle=c;rr(px+w-vw,py,vw,20,[0,10,10,0]);g.fill();g.textAlign='left';g.fillStyle='#1e293b';g.fillText(n,px+7,py+15);g.fillStyle='#fff';g.fillText(v,px+w-vw+6,py+15)});
  };
@@ -457,7 +457,7 @@ const OX=7.3e6,OY=5e6,tp={},frm=()=>new Promise(r=>{let d=0;const f=()=>{d||(d=1
    try{const f_=new File([bl],fn,{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[f_]})){const B=document.createElement('button');B.className='btn';B.style.cssText='display:block;width:100%;margin-top:6px';B.textContent='Ulashish / Fayllarga saqlash';B.onclick=()=>navigator.share({files:[f_],title:fn}).catch(()=>{});R.appendChild(B)}}catch(_){}
    if(SS.length===1)A.click();await sleep(50)}
   ds.textContent='Tayyor (PNG). Yuklanmasa, "PNG saqlash" tugmasini bosing.';return}
- rc=new MediaRecorder(cv.captureStream(30),mt?{mimeType:mt,videoBitsPerSecond:8e6}:{});const ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
+ rc=new MediaRecorder(cv.captureStream(30),mt?{mimeType:mt,videoBitsPerSecond:25e6}:{});const ch=[];rc.ondataavailable=e=>e.data.size&&ch.push(e.data);const done=new Promise(x=>rc.onstop=x);
  const intro=async(bg)=>{const DUR=4600,T0=performance.now(),cl=v=>Math.min(1,Math.max(0,v)),d0=lt(frames[a].t),
    dtxt=`${d0.getUTCDate()}-${MO[d0.getUTCMonth()]} · ${hm(frames[a].t)} – ${hm(frames[b].t)}`,
    title=live?'Tuman holati · oxirgi '+(LN-1)/2+' soat':'12 soatlik tuman prognozi',
@@ -477,7 +477,10 @@ const OX=7.3e6,OY=5e6,tp={},frm=()=>new Promise(r=>{let d=0;const f=()=>{d||(d=1
   if(si>0&&SG[si].smooth){const V1=SG[si-1].V,V2=SG[si].V,T0=performance.now(),DU=3200,ss=(p,q,t)=>{t=Math.min(1,Math.max(0,(t-p)/(q-p)));return t*t*(3-2*t)};ds.textContent='Oʻtish…';
    for(;;){const t=Math.min(1,(performance.now()-T0)/DU),e=t*t*t*(t*(6*t-15)+10);
     drawT(mix(V1,V2,e),b,t<.5?SG[si-1].tag:SG[si].tag,{i2:a,x:ss(.35,.85,t),S1:SS[si-1],S2:SS[si],l1:1-ss(0,.2,t),l2:ss(.8,1,t),hi:t<.5?b:a});if(t>=1)break;await frm()}}
-  for(let i=a;i<=b;i++){draw(SS[si],i);ds.textContent='Yozilmoqda… '+Math.round(++n/tot*100)+'%';await sleep(i===b?1200:500)}}
+  for(let i=a;i<=b;i++){draw(SS[si],i);ds.textContent='Yozilmoqda… '+Math.round(++n/tot*100)+'%';
+   /* kadr qotib qolmasin: chizilgan kadr nusxasi har animatsiya kadrida qayta qoʻyiladi (yozuvchi har kadrni toʻliq sifat bilan oladi) */
+   const sn=document.createElement('canvas');sn.width=W;sn.height=H;sn.getContext('2d').drawImage(cv,0,0);const T1=performance.now(),HLD=i===b?1500:800;
+   while(performance.now()-T1<HLD){g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.drawImage(sn,0,0);await frm()}}}
  rc.stop();await done;rc=null;
  const mp=mt.includes('mp4'),nmz=sv==='all'?'':sv==='full'?'_toliq':sv==='tahlil'?'_hududlar':/^g\d+$/.test(sv)?'_'+GU[+sv.slice(1)].id:'_'+(nm(RF[+sv]).toLowerCase().replace(/[^a-z0-9]+/g,'')||'viloyat'+sv),
   bl=new Blob(ch,{type:mt||'video/webm'}),fn='tuman_'+(live?'jonli':'prognoz')+nmz+(mp?'.mp4':'.webm'),u=URL.createObjectURL(bl);
