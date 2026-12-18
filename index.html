@@ -142,10 +142,10 @@ const wmc=L.DomUtil.create('canvas','',map.getPane('wm'));wmc.style.position='ab
 function wmDraw(){const s=map.getSize(),px=Math.round(s.x*.5),py=Math.round(s.y*.5),w=s.x+2*px,h=s.y+2*py,dp=window.devicePixelRatio||1,tl=map.containerPointToLayerPoint([-px,-py]).round();
  L.DomUtil.setPosition(wmc,tl);wmc.width=Math.round(w*dp);wmc.height=Math.round(h*dp);wmc.style.width=w+'px';wmc.style.height=h+'px';
  const c=wmc.getContext('2d');c.setTransform(dp,0,0,dp,0,0);c.clearRect(0,0,w,h);
- c.save();c.translate(-tl.x,-tl.y);c.rotate(-Math.PI/6);c.font='700 22px system-ui,sans-serif';c.fillStyle='rgba(255,255,255,.5)';c.textAlign='center';c.textBaseline='middle';
+ c.save();c.translate(-tl.x,-tl.y);c.rotate(-Math.PI/6);c.font='600 12px system-ui,sans-serif';c.fillStyle='rgba(255,255,255,.26)';c.textAlign='center';c.textBaseline='middle';
  const cs=Math.cos(Math.PI/6),sn=Math.sin(Math.PI/6),cr=[[tl.x,tl.y],[tl.x+w,tl.y],[tl.x,tl.y+h],[tl.x+w,tl.y+h]].map(([x,y])=>[x*cs-y*sn,x*sn+y*cs]),
   u0=Math.min(...cr.map(q=>q[0])),u1=Math.max(...cr.map(q=>q[0])),v0=Math.min(...cr.map(q=>q[1])),v1=Math.max(...cr.map(q=>q[1]));
- for(let r=Math.floor(v0/80);r<=Math.ceil(v1/80);r++)for(let q=Math.floor(u0/230)-1;q<=Math.ceil(u1/230);q++)c.fillText('@kuzatuv_meteo',q*230+(r&1?115:0),r*80);
+ for(let r=Math.floor(v0/46);r<=Math.ceil(v1/46);r++)for(let q=Math.floor(u0/125)-1;q<=Math.ceil(u1/125);q++)c.fillText('@kuzatuv_meteo',q*125+(r&1?62:0),r*46);
  c.restore();c.globalCompositeOperation='destination-out';c.fillStyle='#000';
  RF.forEach(f=>{c.beginPath();polys(f).forEach(pl=>pl.forEach(rg=>{rg.forEach(([lo,la],i)=>{const q=map.latLngToLayerPoint([la,lo]),x=q.x-tl.x,y=q.y-tl.y;i?c.lineTo(x,y):c.moveTo(x,y)});c.closePath()}));c.fill('evenodd')});
  c.globalCompositeOperation='source-over'}
@@ -260,7 +260,7 @@ frames.forEach(f=>{const src=f.d.slice();f.d=src.map((v,j)=>{let best=v==null?TO
 const FZ=(()=>{const E3=L.CRS.EPSG3857,T=E3.transformation,P=([lo,la])=>{const p=T.transform(E3.project(L.latLng(la,lo)),1);return[p.x,p.y]},un=(x,y)=>E3.unproject(T.untransform(L.point(x,y),1)),
  D=DF.map(f=>polys(f).map(pl=>pl.map(r=>r.map(P)))),C=cens.map(P);
  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;D.forEach(p=>p.forEach(pl=>pl[0].forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)})));
- const W=1080,H=Math.round(W*(y1-y0)/(x1-x0)),gw=361,gh=Math.round(360*H/W)+1,K=Math.min(8,C.length),I=new Uint16Array(gw*gh*K),Wt=new Float32Array(gw*gh*K),HI=new Float32Array(gw*gh),cache=new Map();
+ const W=1620,H=Math.round(W*(y1-y0)/(x1-x0)),gw=361,gh=Math.round(360*H/W)+1,K=Math.min(8,C.length),I=new Uint16Array(gw*gh*K),Wt=new Float32Array(gw*gh*K),HI=new Float32Array(gw*gh),cache=new Map();
  /* har nuqta: 8 ta eng yaqin tuman markazi (IDW, markazda qiymat aynan saqlanadi) va atrofidan qancha balandligi */
  for(let i=0;i<gh;i++)for(let j=0;j<gw;j++){const x=x0+(x1-x0)*j/(gw-1),y=y0+(y1-y0)*i/(gh-1),c=i*gw+j,o=c*K,bd=Array(K).fill(1e9),bi=Array(K).fill(0);
   for(let q=0;q<C.length;q++){const d=(C[q][0]-x)**2+(C[q][1]-y)**2;if(d>=bd[K-1])continue;let n=K-1;while(n&&bd[n-1]>d){bd[n]=bd[n-1];bi[n]=bi[n-1];n--}bd[n]=d;bi[n]=q}
@@ -268,14 +268,29 @@ const FZ=(()=>{const E3=L.CRS.EPSG3857,T=E3.transformation,P=([lo,la])=>{const p
   if(DEMF){const g=un(x,y);HI[c]=Math.max(0,elev(g.lat,g.lng)-z-150)}}
  const path=p=>{const a=new Path2D();p.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>a[q?'lineTo':'moveTo']((x-x0)/(x1-x0)*W,(y-y0)/(y1-y0)*H));a.closePath()}));return a},PT=D.map(path),
  RGB=[1,2,3,4].map(c=>[1,3,5].map(a=>parseInt(COL[c].slice(a,a+2),16)));
- function img(i,r){const key=i+'|'+r;if(cache.has(key))return cache.get(key);const lg=frames[i].d.map(lgv),G=new Float32Array(gw*gh),top=lgv(TOP_F);
-  for(let c=0;c<gw*gh;c++){let a=0;for(let n=0;n<K;n++)a+=lg[I[c*K+n]]*Wt[c*K+n];G[c]=Math.min(top,a+HI[c]/150)} /* togʻ yonbagʻrida tuman siyraklashadi */
-  const tmp=document.createElement('canvas');tmp.width=W;tmp.height=H;const t=tmp.getContext('2d'),im=t.createImageData(W,H),d=im.data;
-  for(let py=0;py<H;py++){const fy=py*(gh-1)/(H-1),a=Math.min(gh-2,fy|0),v=fy-a;for(let px=0;px<W;px++){const fx=px*(gw-1)/(W-1),b=Math.min(gw-2,fx|0),u=fx-b,q=a*gw+b,
-    c=cls(Math.exp((G[q]*(1-u)+G[q+1]*u)*(1-v)+(G[q+gw]*(1-u)+G[q+gw+1]*u)*v));if(!c)continue;const o=(py*W+px)*4,k=RGB[c-1];d[o]=k[0];d[o+1]=k[1];d[o+2]=k[2];d[o+3]=255}}
-  t.putImageData(im,0,0);const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d'),all=new Path2D();PT.forEach((p,j)=>{if(r==null||reg[j]===r)all.addPath(p)});g.clip(all);g.drawImage(tmp,0,0);
-  if(cache.size>40)cache.delete(cache.keys().next().value);cache.set(key,cv);return cv}
- return{img,x0,y0,x1,y1,W,H,bounds:[un(x0,y1),un(x1,y0)]}})();
+ const LT=[Math.log(1000),Math.log(500),Math.log(200),Math.log(50)],GC=new Map();
+ function gridOf(i){if(GC.has(i))return GC.get(i);const lg=frames[i].d.map(lgv),G=new Float32Array(gw*gh),top=lgv(TOP_F);
+  for(let c=0;c<gw*gh;c++){let a=0;for(let n=0;n<K;n++)a+=lg[I[c*K+n]]*Wt[c*K+n];G[c]=Math.min(top,a+HI[c]/150)}
+  GC.set(i,G);return G}
+ /* Har piksel uchun maydon bevosita chiziladi (ekran piksellarida); sinf chegarasi ~1 piksel kenglikda yumshatiladi: aniq, silliq chiziq, "zina" yoʻq */
+ function paint(G,Wc,Hc,r0,r1,A){const cv=document.createElement('canvas');cv.width=Wc;cv.height=Hc;const t=cv.getContext('2d'),im=t.createImageData(Wc,r1-r0),d=im.data,fx0=A[0],fxx=A[1],fxy=A[2],fy0=A[3],fyx=A[4],fyy=A[5],mx=gw-1.001,my=gh-1.001,T0=LT[0],T1=LT[1],T2=LT[2],T3=LT[3];let o=0;
+  for(let py=r0;py<r1;py++){const cy=py+.5;for(let px=0;px<Wc;px++,o+=4){const cx=px+.5;let fx=fx0+cx*fxx+cy*fxy,fy=fy0+cx*fyx+cy*fyy;fx=fx<0?0:fx>mx?mx:fx;fy=fy<0?0:fy>my?my:fy;
+   const j=fx|0,i=fy|0,u=fx-j,v=fy-i,q=i*gw+j,g00=G[q],g01=G[q+1],g10=G[q+gw],g11=G[q+gw+1],L=g00*(1-u)*(1-v)+g01*u*(1-v)+g10*(1-u)*v+g11*u*v;
+   if(L>T0+.3)continue;
+   const Lx=(g01-g00)*(1-v)+(g11-g10)*v,Ly=(g10-g00)*(1-u)+(g11-g01)*u,gr=Math.hypot(Lx*fxx+Ly*fyx,Lx*fxy+Ly*fyy)+1e-6;
+   let f=0,s=.5+(T0-L)/gr;f+=s<0?0:s>1?1:s;s=.5+(T1-L)/gr;f+=s<0?0:s>1?1:s;s=.5+(T2-L)/gr;f+=s<0?0:s>1?1:s;s=.5+(T3-L)/gr;f+=s<0?0:s>1?1:s;
+   if(f<=0)continue;let R,Gg,B,al;
+   if(f>=4){const k=RGB[3];R=k[0];Gg=k[1];B=k[2];al=255}
+   else{const c0=f|0,tt=f-c0;if(!c0){const k=RGB[0];R=k[0];Gg=k[1];B=k[2];al=tt*255}else{const p=RGB[c0-1],n=RGB[c0];R=p[0]+(n[0]-p[0])*tt;Gg=p[1]+(n[1]-p[1])*tt;B=p[2]+(n[2]-p[2])*tt;al=255}}
+   d[o]=R;d[o+1]=Gg;d[o+2]=B;d[o+3]=al}}
+  t.putImageData(im,0,r0);return cv}
+ function img(i,r){const key=i+'|'+r;if(cache.has(key))return cache.get(key);
+  const tmp=paint(gridOf(i),W,H,0,H,[0,(gw-1)/W,0,0,0,(gh-1)/H]),cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d'),all=new Path2D();PT.forEach((p,j)=>{if(r==null||reg[j]===r)all.addPath(p)});g.clip(all);g.drawImage(tmp,0,0);
+  if(cache.size>16)cache.delete(cache.keys().next().value);cache.set(key,cv);return cv}
+ /* video/PNG: oʻlcham ekran pikseliga mos (tuman maydoni toʻgʻridan-toʻgʻri kadr piksellarida hisoblanadi) */
+ const view=(i,o,a,b,Wc,Hc,r0,r1)=>{const ax=a[0]-o[0],ay=a[1]-o[1],bx=b[0]-o[0],by=b[1]-o[1],det=ax*by-ay*bx,sx=gw-1,sy=gh-1;
+  return paint(gridOf(i),Wc,Hc,r0,r1,[sx*(o[1]*bx-o[0]*by)/det,sx*by/det,-sx*bx/det,sy*(o[0]*ay-o[1]*ax)/det,-sy*ay/det,sy*ax/det])};
+ return{img,view,x0,y0,x1,y1,W,H,bounds:[un(x0,y1),un(x1,y0)]}})();
 map.createPane('fog').style.zIndex=350;map.getPane('fog').style.pointerEvents='none';
 let fogL=null;
 /* kartochka uchun: -1 yoki yoʻq boʻlsa qator chiqmaydi */
@@ -390,7 +405,7 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
    g.fillStyle=c;rr(px+w-vw,py,vw,20,[0,10,10,0]);g.fill();g.textAlign='left';g.fillStyle='#1e293b';g.fillText(n,px+7,py+15);g.fillStyle='#fff';g.fillText(v,px+w-vw+6,py+15)});
  };
  const WMC=document.createElement('canvas');WMC.width=W;WMC.height=H;const wg=WMC.getContext('2d'),WMT=document.createElement('canvas');WMT.width=W;WMT.height=H;
- {const t=WMT.getContext('2d');t.translate(W/2,MY);t.rotate(-Math.PI/6);t.font='700 44px sans-serif';t.fillStyle='rgba(255,255,255,.5)';t.textAlign='center';t.textBaseline='middle';for(let r=-14;r<=14;r++)for(let q=-9;q<=9;q++)t.fillText('@kuzatuv_meteo',q*420+(r&1?210:0),r*140)}
+ {const t=WMT.getContext('2d');t.translate(W/2,MY);t.rotate(-Math.PI/6);t.font='600 22px sans-serif';t.fillStyle='rgba(255,255,255,.26)';t.textAlign='center';t.textBaseline='middle';for(let r=-26;r<=26;r++)for(let q=-16;q<=16;q++)t.fillText('@kuzatuv_meteo',q*230+(r&1?115:0),r*78)}
  /* Oʻzbekiston ichi (barcha tumanlar) oʻchiriladi, tashqarida diagonal watermark qoladi */
  const wm=fc=>{wg.setTransform(1,0,0,1,0,0);wg.globalCompositeOperation='source-over';wg.clearRect(0,0,W,H);wg.drawImage(WMT,0,0);wg.globalCompositeOperation='destination-out';wg.fillStyle='#000';fc(wg);wg.globalCompositeOperation='source-over';wg.setTransform(1,0,0,1,0,0);g.save();g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.drawImage(WMC,0,0);g.restore()};
  const draw=(S,i)=>{const f=frames[i],{r,tag,D,RB,AP,LB,fs}=S;g.fillStyle='#e6ebf2';g.fillRect(0,0,W,H);
@@ -398,7 +413,7 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
   const tr=pp=>{g.beginPath();pp.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>q?g.lineTo(x,y):g.moveTo(x,y));g.closePath()}))};
   g.lineJoin='round';{const{x0,y0,x1,y1,W:fw,H:fh}=FZ,E3=L.CRS.EPSG3857,w=(x,y)=>{const q=E3.project(E3.unproject(E3.transformation.untransform(L.point(x,y),1)));return S.Pw([q.x,q.y])},o=w(x0,y0),a=w(x1,y0),b=w(x0,y1);
    g.save();g.beginPath();D.forEach(d=>d.pp.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>q?g.lineTo(x,y):g.moveTo(x,y));g.closePath()})));g.clip('evenodd');
-   g.transform((a[0]-o[0])/fw,(a[1]-o[1])/fw,(b[0]-o[0])/fh,(b[1]-o[1])/fh,o[0],o[1]);g.drawImage(FZ.img(i,null),0,0);g.restore()}
+   g.drawImage(FZ.view(i,o,a,b,W,H,HD,HD+MH),0,0);g.restore()}
   D.forEach(o=>{tr(o.pp);g.strokeStyle='#8a7752';g.lineWidth=.8;g.stroke()});
   RB.forEach(pp=>{tr(pp);g.strokeStyle='#5e4d30';g.lineWidth=2;g.stroke()});
   wm(c=>S.ALLP.forEach(q=>c.fill(q,'evenodd')));
@@ -406,12 +421,12 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
   g.restore();head(f,i,r,tag)};
  const head=(f,i,r,tag)=>{const lx=100;if(LG.complete&&LG.naturalWidth){g.save();g.beginPath();g.arc(62,48,32,0,7);g.clip();g.drawImage(LG,30,16,64,64);g.restore()}g.fillStyle='#1e293b';g.font='bold 44px sans-serif';g.textAlign='left';
   g.fillText('Tuman · '+(i<LN?'Jonli':'Prognoz')+(tag?' · '+tag:''),lx,64);g.textAlign='right';g.fillText(hm(f.t)+' ('+utc(f.t)+' UTC)',W-36,64);
-  g.font='16px sans-serif';g.textAlign='left';[1,2,3,4].forEach((c,q)=>{g.fillStyle=COL[c];g.fillRect(36+q*205,H-36,22,15);g.strokeStyle='#9aa8ba';g.lineWidth=1;g.strokeRect(36+q*205,H-36,22,15);g.fillStyle='#1e293b';g.fillText(LGN[c],64+q*205,H-23)});
+  g.font='16px sans-serif';g.textAlign='left';let ll=36;[1,2,3,4].forEach(c=>{g.fillStyle=COL[c];g.fillRect(ll,H-36,22,15);g.strokeStyle='#9aa8ba';g.lineWidth=1;g.strokeRect(ll+.5,H-35.5,21,14);g.fillStyle='#1e293b';g.fillText(LGN[c],ll+30,H-23);ll+=30+g.measureText(LGN[c]).width+28});
   const bt='Meteo Kuzatuv'+(f.s?.some(v=>v>=0)?' · © EUMETSAT':''),AL=[['#2fa36b','5+'],['#d4a017','1,5–5'],['#e8750f','0,55–1,5'],['#d62f2f','0,2–0,55'],['#7b2fbe','<0,2']];let rx=W-36;
   if(i<LN){g.font='16px sans-serif';const ws=AL.map(x=>g.measureText(x[1]).width+34);g.font='bold 16px sans-serif';const hw=g.measureText('Aeroport, km:').width+12,tot=hw+ws.reduce((p,q)=>p+q,0);let x=W-36-tot;
    g.fillStyle='#1e293b';g.fillText('Aeroport, km:',x,H-23);x+=hw;
    AL.forEach((a,q)=>{g.font='18px sans-serif';g.fillStyle=a[0];g.fillText('✈\uFE0E',x,H-22);g.font='16px sans-serif';g.fillStyle='#1e293b';g.fillText(a[1],x+22,H-23);x+=ws[q]});rx=W-36-tot}
-  g.font='16px sans-serif';g.fillStyle='#64748b';g.textAlign=i<LN?'center':'right';g.fillText(bt,i<LN?(36+4*205-30+rx)/2:W-36,H-23);g.textAlign='left'};
+  g.font='16px sans-serif';g.fillStyle='#64748b';g.textAlign=i<LN?'center':'right';g.fillText(bt,i<LN?(ll-28+rx)/2:W-36,H-23);g.textAlign='left'};
  const lerp=(p,q,t)=>p+(q-p)*t,ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2,mix=(A,B,t)=>({a:lerp(A.a,B.a,t),s:Math.exp(lerp(Math.log(A.s),Math.log(B.s),t)-Math.max(0,(Math.log(A.s)+Math.log(B.s))/2-Math.log(W*.5/(Math.hypot(B.x-A.x,B.y-A.y)+1)))*Math.sin(Math.PI*t)),x:lerp(A.x,B.x,t),y:lerp(A.y,B.y,t)});
 const OX=7.3e6,OY=5e6,tp={},frm=()=>new Promise(r=>{let d=0;const f=()=>{d||(d=1,r())};requestAnimationFrame(f);setTimeout(f,40)});
  const mkP=(WL,sel)=>{const P=new Path2D();WL.forEach((wp,j)=>{if(sel&&!sel(j))return;wp.forEach(pl=>pl.forEach(rg=>{rg.forEach(([x,y],q)=>q?P.lineTo(x-OX,y-OY):P.moveTo(x-OX,y-OY));P.closePath()}))});return P};
