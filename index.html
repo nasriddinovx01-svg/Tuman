@@ -405,7 +405,8 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
  const live=document.querySelector('[name=m]:checked').value==='live',a=live?0:LN-1,b=live?LN-1:frames.length-1,sv=$('#dr').value,png=document.querySelector('[name=f]:checked').value==='png';
  if(!png&&!window.MediaRecorder){ds.textContent='Bu brauzer video yozishni qoʻllamaydi.';return}
  const W=1920,H=1080,TOP=96,BOT=H-96,MH=BOT-TOP,MY=(TOP+BOT)/2,WS=63.5,MINW=1.6e5,MINH=0.8e5;
- const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d'),E=L.CRS.EPSG3857,rng=frames.slice(a,b+1);
+ const K=png?2:1,cv=document.createElement('canvas');cv.width=W*K;cv.height=H*K;const g=cv.getContext('2d'),E=L.CRS.EPSG3857,rng=frames.slice(a,b+1);
+ if(K>1){const _st=g.setTransform.bind(g);g.setTransform=(a,b,c,d,e,f)=>_st(a*K,b*K,c*K,d*K,e*K,f*K);g.setTransform(1,0,0,1,0,0);g.imageSmoothingQuality='high'}
  const rr=(x,y,w,h,r)=>{g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,r);else g.rect(x,y,w,h)};
  /* barcha chegaralar Merkator (dunyo) koordinatalarida: kadr/burchak keyin tanlanadi */
  const prj=f=>polys(f).map(pl=>pl.map(rg=>rg.map(([lo,la])=>{const q=E.project(L.latLng(la,lo));return[q.x,q.y]}))),WD=DF.map(prj),WR=RF.map(prj);
