@@ -146,7 +146,7 @@ function wmDraw(){const s=map.getSize(),px=Math.round(s.x*.5),py=Math.round(s.y*
  c.save();c.translate(-tl.x,-tl.y);c.rotate(-Math.PI/6);c.font='600 14px system-ui,sans-serif';c.fillStyle='rgba(72,56,30,.30)';c.textAlign='center';c.textBaseline='middle';
  const cs=Math.cos(Math.PI/6),sn=Math.sin(Math.PI/6),cr=[[tl.x,tl.y],[tl.x+w,tl.y],[tl.x,tl.y+h],[tl.x+w,tl.y+h]].map(([x,y])=>[x*cs-y*sn,x*sn+y*cs]),
   u0=Math.min(...cr.map(q=>q[0])),u1=Math.max(...cr.map(q=>q[0])),v0=Math.min(...cr.map(q=>q[1])),v1=Math.max(...cr.map(q=>q[1]));
- for(let r=Math.floor(v0/54);r<=Math.ceil(v1/54);r++)for(let q=Math.floor(u0/146)-1;q<=Math.ceil(u1/146);q++)c.fillText('@kuzatuv_meteo',q*146+(r&1?73:0),r*54);
+ for(let r=Math.floor(v0/88);r<=Math.ceil(v1/88);r++)for(let q=Math.floor(u0/230)-1;q<=Math.ceil(u1/230);q++)c.fillText('@kuzatuv_meteo',q*230+(r&1?115:0),r*88);
  c.restore();c.globalCompositeOperation='destination-out';c.fillStyle='#000';
  RF.forEach(f=>{c.beginPath();polys(f).forEach(pl=>pl.forEach(rg=>{rg.forEach(([lo,la],i)=>{const q=map.latLngToLayerPoint([la,lo]),x=q.x-tl.x,y=q.y-tl.y;i?c.lineTo(x,y):c.moveTo(x,y)});c.closePath()}));c.fill('evenodd')});
  c.globalCompositeOperation='source-over'}
@@ -448,7 +448,7 @@ $('#dgo').onclick=async()=>{const ds=$('#ds'),go=$('#dgo');let rc=null;$('#dres'
    g.fillStyle=c;rr(px+w-vw,py,vw,20,[0,10,10,0]);g.fill();g.textAlign='left';g.fillStyle='#1e293b';g.fillText(n,px+7,py+15);g.fillStyle='#fff';g.fillText(v,px+w-vw+6,py+15)});
  };
  const WMC=document.createElement('canvas');WMC.width=W;WMC.height=H;const wg=WMC.getContext('2d'),WMT=document.createElement('canvas');WMT.width=W;WMT.height=H;
- {const t=WMT.getContext('2d');t.translate(W/2,MY);t.rotate(-Math.PI/6);t.font='600 26px sans-serif';t.fillStyle='rgba(72,56,30,.30)';t.textAlign='center';t.textBaseline='middle';for(let r=-24;r<=24;r++)for(let q=-14;q<=14;q++)t.fillText('@kuzatuv_meteo',q*270+(r&1?135:0),r*92)}
+ {const t=WMT.getContext('2d');t.translate(W/2,MY);t.rotate(-Math.PI/6);t.font='600 26px sans-serif';t.fillStyle='rgba(72,56,30,.30)';t.textAlign='center';t.textBaseline='middle';for(let r=-24;r<=24;r++)for(let q=-14;q<=14;q++)t.fillText('@kuzatuv_meteo',q*430+(r&1?215:0),r*148)}
  /* Oʻzbekiston ichi (barcha tumanlar) oʻchiriladi, tashqarida diagonal watermark qoladi */
  const wm=fc=>{wg.setTransform(1,0,0,1,0,0);wg.globalCompositeOperation='source-over';wg.clearRect(0,0,W,H);wg.drawImage(WMT,0,0);wg.globalCompositeOperation='destination-out';wg.fillStyle='#000';fc(wg);wg.globalCompositeOperation='source-over';wg.setTransform(1,0,0,1,0,0);g.save();g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.drawImage(WMC,0,0);g.restore()};
  const draw=(S,i)=>{const f=frames[i],{r,tag,D,RB,AP,LB,fs}=S;g.fillStyle='#e6ebf2';g.fillRect(0,0,W,H);
