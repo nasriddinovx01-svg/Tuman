@@ -543,12 +543,215 @@ def save_stations(stations):
         print('stations.json yangilandi:', len(stations), 'ta stansiya', file=sys.stderr)
     except OSError as e: print('stations.json yozilmadi:', e, file=sys.stderr)
 
-SYN_DIAG = dict(req=0, ogimet=0, ncei=0, empty=[], heads=[])
+# ---------- pogodaiklimat.ru (SYNOP zaxirasi + ob-havo hodisasi) ----------
+# Bitta soʻrov butun Oʻzbekiston jadvalini beradi (~80 stansiya): harorat, shudring nuqtasi, koʻrinish va "Явления" ustuni.
+# Stansiya koordinatalari alohida sahifalarda (station/<wmo>.htm): bir marta olinadi va .private da 30 kun saqlanadi.
+PGK_CUR = 'https://www.pogodaiklimat.ru/current.php?id=uz'
+PGK_LIST = 'https://www.pogodaiklimat.ru/station.php?id=uz'
+WX_KM = float(os.environ.get('FOG_WX_KM', '60'))   # km: tuman uchun ob-havo hodisasi shu masofagacha eng yaqin stansiyadan olinadi
+
+def _cells(row):
+    import html as _h
+    out = []
+    for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', row, re.S | re.I):
+        c = re.sub(r'<br\s*/?>', ' ', c, flags=re.I); c = re.sub(r'<[^>]+>', '', c)
+        out.append(re.sub(r'\s+', ' ', _h.unescape(c)).strip())
+    return out
+
+def _num(x):
+    x = (x or '').replace(',', '.').replace('\u2212', '-').strip()
+    try: return float(x)
+    except ValueError: return None
+
+def ru_ww(text):
+    """Rus tilidagi "Явления" matni -> WMO ww kodi. Boʻsh matn = 0 (hodisa yoʻq); tanib boʻlmasa None (nomaʼlum)."""
+    t = re.sub(r'\{[^}]*\}', ' ', (text or '').lower()).replace('ё', 'е')   # {..} = oraliqda boʻlgan hodisa: hozirgi emas
+    t = re.sub(r'\s+', ' ', t).strip(' ,;')
+    if not t: return 0
+    best = None
+    for part in [p.strip() for p in t.split(',') if p.strip()]:
+        w = _ru_one(part)
+        if w is None: return None if best is None else best
+        if best is None or ww_rank(w) > ww_rank(best): best = w
+    return best
+
+def _ru_one(p):
+    past = p.startswith('в посл')
+    lv = 0 if p.startswith('слаб') else 2 if p.startswith('сильн') else 1
+    pick = lambda a, b, c: (a, b, c)[lv]
+    if re.search(r'небо не видно', p): return 46
+    if re.search(r'небо видно', p): return 44
+    if 'туман' in p: return 28 if past else 45
+    if 'дымка' in p: return 10
+    if 'мгла' in p: return 5
+    if 'пыльн' in p and 'бур' in p or 'песчан' in p and 'бур' in p: return 31
+    if p.startswith('пыль') or ' пыль' in p: return 6
+    if 'гроза' in p: return 29 if past else 95
+    if 'град' in p or 'крупа' in p: return 89
+    if 'метел' in p: return pick(38, 38, 39)
+    if 'поземок' in p or 'позем' in p: return 36
+    if 'ливн' in p and 'дожд' in p and 'снег' in p: return pick(83, 83, 84)
+    if 'ливн' in p and 'снег' in p: return pick(85, 85, 86)
+    if 'ливн' in p and 'дожд' in p: return pick(80, 81, 82)
+    if 'дожд' in p and 'снег' in p or 'мокрый снег' in p: return pick(68, 68, 69)
+    if ('ледян' in p or 'замерз' in p) and 'дожд' in p: return pick(66, 66, 67)
+    if ('замерз' in p or 'ледян' in p) and 'морос' in p: return pick(56, 56, 57)
+    if 'снежн' in p and 'зерн' in p: return 77
+    if 'снег' in p: return 27 if past else pick(71, 73, 75)
+    if 'морос' in p: return 20 if past else pick(51, 53, 55)
+    if 'дожд' in p: return 21 if past else pick(61, 63, 65)
+    return None
+
+def ww_rank(w):
+    if w is None: return -1
+    if 95 <= w <= 99: return 9
+    if 60 <= w <= 94: return 8
+    if 50 <= w <= 59: return 7
+    if 36 <= w <= 39: return 6
+    if 40 <= w <= 49: return 5
+    if 30 <= w <= 35: return 4
+    if 10 <= w <= 12 or w == 5: return 3
+    if 20 <= w <= 29: return 2
+    return 1
+
+def ww_wx(ww):
+    """WMO ww kodi -> METAR koʻrinishidagi belgi ('-SHSN', 'FG', 'RA' ...). Hodisa yoʻq/oʻtgan = ''."""
+    if ww is None: return None
+    if ww in (5,): return 'HZ'
+    if ww in (6, 7, 8): return 'DU'
+    if ww == 9 or 30 <= ww <= 35: return 'DS'
+    if ww in (10, 11, 12): return 'BR'
+    if ww in (36, 38): return 'BLSN'
+    if ww in (37, 39): return '+BLSN'
+    if 40 <= ww <= 49: return 'FG'
+    if 50 <= ww <= 55: return '-DZ' if ww <= 51 else 'DZ' if ww <= 53 else '+DZ'
+    if ww in (56, 57): return 'FZDZ'
+    if 60 <= ww <= 65: return '-RA' if ww <= 61 else 'RA' if ww <= 63 else '+RA'
+    if ww in (66, 67): return 'FZRA'
+    if ww in (68, 69): return 'RASN'
+    if 70 <= ww <= 75: return '-SN' if ww <= 71 else 'SN' if ww <= 73 else '+SN'
+    if ww == 77: return 'SG'
+    if ww == 79: return 'PL'
+    if 80 <= ww <= 82: return '-SHRA' if ww == 80 else 'SHRA' if ww == 81 else '+SHRA'
+    if ww in (83, 84): return 'SHRASN'
+    if ww == 85: return '-SHSN'
+    if ww == 86: return '+SHSN'
+    if 87 <= ww <= 90: return 'GR' if ww >= 89 else 'GS'
+    if 95 <= ww <= 99: return 'TS'
+    return ''
+
+WX_ORD = ('TS', 'FZ', 'SN', 'SG', 'GR', 'GS', 'PL', 'RA', 'DZ', 'FG', 'BR', 'HZ', 'DU', 'SA', 'DS', 'SS', 'FU')
+def wx_pick(tokens):
+    """METAR hodisa belgilaridan eng muhimini tanlaydi (momaqaldiroq > qor > yomgʻir > tuman > dimka)."""
+    best = None
+    for tk in tokens or []:
+        r = next((i for i, k in enumerate(WX_ORD) if k in tk), None)
+        if r is not None and (best is None or r < best[0]): best = (r, tk)
+    return best[1] if best else ''
+
+def wx_of(L):
+    """Bitta kuzatuvdan hodisa belgisi: METAR -> 'wx' roʻyxati, SYNOP -> ww kodi. Nomaʼlum boʻlsa None."""
+    if 'wx' in L: return wx_pick(L['wx'])
+    return ww_wx(L.get('ww'))
+
+def pgk_obs(now):
+    """pogodaiklimat.ru: Oʻzbekiston jadvali -> {wmo: [kuzatuv]}; kuzatuv formati parse_synop bilan bir xil."""
+    txt = get(PGK_CUR, tries=2, timeout=40); out = {}
+    if not txt: return out
+    for row in re.findall(r'<tr[^>]*>(.*?)</tr>', txt, re.S | re.I):
+        m = re.search(r'current/(\d{5})\.htm', row)
+        if not m: continue
+        cs = _cells(row)
+        j = next((i for i in range(1, len(cs) - 8) if re.fullmatch(r'\d{2}', cs[i]) and re.fullmatch(r'\d{2}\.\d{2}', cs[i + 1])), None)
+        if j is None: continue
+        try:
+            hh = int(cs[j]); dd, mm = (int(x) for x in cs[j + 1].split('.'))
+            t = datetime(now.year, mm, dd, hh, tzinfo=UTC)
+            if t > now + timedelta(days=2): t = t.replace(year=now.year - 1)
+        except ValueError: continue
+        vm = re.match(r'(<)?\s*([\d.,]+)\s*(км|м)', cs[j + 4].replace('&lt;', '<'))
+        if not vm: continue
+        v = _num(vm.group(2)); vis = None if v is None else 50 if vm.group(1) else int(v * (1000 if vm.group(3) == 'км' else 1))
+        if vis is None: continue
+        ww = ru_ww(cs[j + 5])
+        if ww is not None:
+            if 40 <= ww <= 49: vis = min(vis, 1000)
+            elif ww in (10, 11, 12): vis = min(vis, 4900)
+        out.setdefault(m.group(1), []).append(dict(t=t, vis=min(vis, 9999), temp=_num(cs[j + 7]), dew=_num(cs[j + 8]), ww=ww))
+    print(f'pogodaiklimat: {len(out)} ta stansiya', file=sys.stderr)
+    return out
+
+def pgk_stations(now, cache_days=30):
+    """pogodaiklimat.ru Oʻzbekiston stansiyalari roʻyxati + koordinatalar (station/<wmo>.htm). Natija .private/pgk_stations.json da."""
+    cp = PD('pgk_stations.json'); cache = {}
+    try: cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else {}
+    except ValueError: cache = {}
+    st = cache.get('st', {}); fetched = cache.get('fetched')
+    P = lambda x: datetime.strptime(x, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
+    if not st or not fetched or (now - P(fetched)).total_seconds() > cache_days * 86400:
+        txt = get(PGK_LIST, tries=2, timeout=40)
+        names = {w: re.sub(r'<[^>]+>', '', n).strip() for w, n in re.findall(r'<a[^>]*href="[^"]*station/(\d{5})\.htm"[^>]*>(.*?)</a>', txt or '', re.S | re.I)} if txt else {}
+        names = {w: n for w, n in names.items() if w.startswith('38') and n}
+        n_req = 0
+        for w, nm in names.items():
+            if w in st or n_req >= 120: continue
+            pg = get(f'https://www.pogodaiklimat.ru/station/{w}.htm', tries=2, timeout=30); n_req += 1; time.sleep(0.5)
+            if not pg: continue
+            la = re.search(r'Широта:[^(]{0,120}\((-?\d+(?:\.\d+)?)°\)', pg); lo = re.search(r'Долгота:[^(]{0,120}\((-?\d+(?:\.\d+)?)°\)', pg)
+            if la and lo: st[w] = dict(name=nm, lat=float(la.group(1)), lon=float(lo.group(1)))
+        if names:   # roʻyxat olingan boʻlsagina yangilanadi (sahifa ochilmasa eski kesh saqlanadi)
+            if len(st) >= len(names) or n_req < 120: cache['fetched'] = iso(now)
+            cache['st'] = st
+            with open(cp + '.tmp', 'w', encoding='utf-8') as f: json.dump(cache, f, ensure_ascii=False, separators=(',', ':'))
+            os.replace(cp + '.tmp', cp)
+        print(f'pogodaiklimat stansiyalari: {len(st)} ta koordinata bilan', file=sys.stderr)
+    return [dict(type='synop', wmo=w, name=v['name'] + ' (meteostansiya)', lat=v['lat'], lon=v['lon'], auto=True) for w, v in st.items()]
+
+def district_wx(cens, stations, obs_by, home, now, P=None, ts=None):
+    """Har tuman uchun ob-havo hodisasi: tumandagi stansiya yoki WX_KM ichidagi eng yaqin stansiyaning oxirgi kuzatuvi.
+    d[i]: METAR koʻrinishidagi belgi ('-SHSN','FG','RA'...), '' = hodisa yoʻq, '?' = yaqin atrofda maʼlumot yoʻq.
+    cc[i]: faqat atrofida stansiya yoʻq tumanlar uchun jonli model umumiy bulutliligi (%), boshqalarda -1.
+    Stansiya raqami va masofasi CHIQARILMAYDI: SYNOP manbasi ochiq faylda koʻrinmasligi kerak."""
+    smap = {sid(s): s for s in stations}; cand = []
+    for k, o in obs_by.items():
+        s = smap.get(k)
+        if not s or not o: continue
+        L = o[-1]
+        if (now - L['t']).total_seconds() > (14400 if s.get('type') == 'synop' else 5400): continue
+        w = wx_of(L)
+        if w is not None: cand.append((k, s, w))
+    d, cc = [], []
+    for i, c in enumerate(cens):
+        best = None
+        for k, s, w in cand:
+            dist = 0.0 if i in home.get(k, ()) else hav(c[1], c[0], s['lat'], s['lon'])
+            if dist <= WX_KM and (best is None or dist < best[0]): best = (dist, w)
+        d.append(best[1] if best else '?')
+        v = -1
+        if not best and P and ts and P[i].get('cc'):
+            try: v = int(round(min(100, max(0, lerp(ts, P[i]['cc'], now.timestamp())))))
+            except Exception: v = -1
+        cc.append(v)
+    return dict(t=iso(now), d=d, cc=cc)
+
+SYN_DIAG = dict(req=0, ogimet=0, ncei=0, pgk=0, empty=[], heads=[])
 
 def fetch_synop(stations, now, per_run=140, min_age=3300):
     """Har stansiya ~soatda bir marta, bir yurishda eng koʻpi per_run ta soʻrov (Ogimetni ortiqcha yuklamaslik uchun)."""
     cp = PD('synop.json'); cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else {}
     P = lambda s: datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
+    # pogodaiklimat.ru: bitta soʻrov = butun Oʻzbekiston; ww (hodisa) bor kuzatuvlar Ogimet/NCEI dan ustun turadi
+    ws = {s['wmo'] for s in stations}
+    try: pg = pgk_obs(now)
+    except Exception as ex: pg = {}; print('pogodaiklimat oʻqilmadi:', ex, file=sys.stderr)
+    for w, obs in pg.items():
+        if w not in ws: continue
+        c = cache.setdefault(w, {}); o2 = {o['t']: o for o in c.get('obs', [])}
+        for o in obs:
+            k = iso(o['t'])
+            if k in o2 and o2[k].get('ww') is not None: continue
+            o2[k] = dict(t=k, vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=o['ww'])
+        c['obs'] = [o2[k] for k in sorted(o2) if (now - P(k)).total_seconds() < 8 * 3600]; SYN_DIAG['pgk'] += 1
     n = 0
     for s in sorted(stations, key=lambda s: cache.get(s['wmo'], {}).get('fetched', '')):
         c = cache.get(s['wmo'], {})
@@ -999,6 +1202,11 @@ def main():
     stations += [s for k, s in found.items() if k not in have]
     new = discover_synop(now, stations)   # roʻyxatdagi stansiyalardan tashqari barcha faol SYNOP stansiyalar
     stations += new   # SYNOP faqat xotirada va .private keshida: stations.json ga YOZILMAYDI
+    try:   # pogodaiklimat.ru: NOAA roʻyxatida yoʻq stansiyalar (koordinatasi saytning oʻzidan)
+        have_w = {s.get('wmo') for s in stations if s.get('wmo')}; metar_ = [s for s in stations if s.get('type', 'metar') == 'metar']
+        add = [s for s in pgk_stations(now) if s['wmo'] not in have_w and not any(hav(s['lat'], s['lon'], m['lat'], m['lon']) < 3 for m in metar_)]
+        stations += add; print(f'pogodaiklimat: {len(add)} ta yangi SYNOP stansiya qoʻshildi', file=sys.stderr)
+    except Exception as ex: print('pogodaiklimat stansiyalari olinmadi:', ex, file=sys.stderr)
     cp = PD('model.json')   # model keshi .private da: gitga tushmaydi, actions/cache bilan saqlanadi
     try: cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else None
     except ValueError: cache = None
@@ -1122,9 +1330,11 @@ def main():
     stats = dict(total=len(mst), metar=len(mst), auto=sum(1 for s in mst if s.get('auto')),
                  with_data=sum(1 for m in metar if m['type'] in ('metar', 'synop')), no_data=sum(1 for m in metar if m['type'] == 'nodata'))
     print('Stansiyalar:', stats, file=sys.stderr)
-    if sst: print(f"SYNOP: soʻrov {SYN_DIAG['req']}, Ogimet'dan {SYN_DIAG['ogimet']}, NCEI zaxirasidan {SYN_DIAG['ncei']}, maʼlumotsiz {len(SYN_DIAG['empty'])}; T-Td kalibrlashda {n_cal} ta stansiya", file=sys.stderr)
+    if sst: print(f"SYNOP: soʻrov {SYN_DIAG['req']}, Ogimet'dan {SYN_DIAG['ogimet']}, NCEI zaxirasidan {SYN_DIAG['ncei']}, pogodaiklimat {SYN_DIAG['pgk']}, maʼlumotsiz {len(SYN_DIAG['empty'])}; T-Td kalibrlashda {n_cal} ta stansiya", file=sys.stderr)
     for h in SYN_DIAG['heads']: print('  Ogimet javobi (maʼlumotsiz stansiya):', h, file=sys.stderr)
-    out = dict(ver=2, updated=iso(now), models=1 + len(MP), stats=stats, dt=dt, live=[f for f, _ in live], fcst=[f for f, _ in fc], metar=metar)
+    try: wxd = district_wx(cens, stations, obs_by, home, now, P, ts)   # tumanlar uchun ob-havo hodisasi (qor, yomgʻir, tuman...)
+    except Exception as ex: wxd = None; print('ob-havo hodisasi hisoblanmadi:', ex, file=sys.stderr)
+    out = dict(ver=2, updated=iso(now), models=1 + len(MP), stats=stats, dt=dt, live=[f for f, _ in live], fcst=[f for f, _ in fc], metar=metar, wx=wxd)
     os.makedirs(D('data'), exist_ok=True)
     for path, obj in ((cp, model), (D('data', f'fog{TAG}.json'), out)):
         with open(path + '.tmp', 'w', encoding='utf-8') as f: json.dump(obj, f, separators=(',', ':'), ensure_ascii=False)
