@@ -172,7 +172,7 @@ function ag(vals,labs,fc){const n=vals.length,mx=Math.max(...vals,1),X=i=>40+i*(
  let s=`<svg viewBox="0 0 400 150" width="100%">${bd}<polygon points="${X(0)},112 ${ps} ${X(n-1)},112" fill="${fc?'#ecd9bb':'#bcc6d6'}"/><polyline points="${ps}" fill="none" stroke="${C}" stroke-width="2.5"${fc?' stroke-dasharray="6 4"':''}/><line x1="10" x2="390" y1="116" y2="116" stroke="#c2cddb"/>`;
  pts.forEach(([x,y],i)=>{const l=fc?i===0:i===n-1,ly=y-(fc?13:(i%2?29:15));s+=`<circle cx="${x}" cy="${y}" r="${l?7:5}" fill="${l?C:cls(vals[i])?COL[cls(vals[i])]:'#fff'}" stroke="${C}" stroke-width="2.5"/><text x="${x}" y="${ly}" font-size="${fc?14:11}" font-weight="800" fill="${C}" text-anchor="middle">${vf(vals[i])}</text><text x="${x}" y="136" font-size="13" fill="#5b6b82" text-anchor="middle">${labs[i]}</text>`});return s+'</svg>'}
 const WX={FG:'tuman',BR:'siyrak tuman',SN:'qor',RA:'yomgʻir',DZ:'shivalama yomgʻir',HZ:'quruq xiralik',DU:'chang',SA:'qum',SG:'qor donalari',GR:'doʻl',FU:'tutun',SQ:'shamol boʻroni'};
-function wx(raw){const o=[];(raw.match(/(?:^|\s)[-+]?(?:VC|MI|BC|PR|DR|BL|SH|TS|FZ)*(?:DZ|RA|SN|SG|GR|BR|FG|FU|HZ|DU|SA|SQ)+(?=\s|$)/g)||[]).forEach(t=>{t=t.trim();const inten=t[0]==='-'?'kuchsiz ':t[0]==='+'?'kuchli ':'',c=t.replace(/^[-+]/,''),code=(c.match(/(DZ|RA|SN|SG|GR|BR|FG|FU|HZ|DU|SA|SQ)/)||[])[1],phen=/SH/.test(c)&&code==='RA'?'jala':/SH/.test(c)&&code==='SN'?'aralash yogʻingarchilik':WX[code]||c;o.push(inten+(/FZ/.test(c)?'muzlagan ':'')+(/TS/.test(c)?'momaqaldiroqli ':'')+phen)});return o.join(', ')||'yoʻq'}
+function wx(raw){const o=[];(raw.match(/(?:^|\s)[-+]?(?:VC|MI|BC|PR|DR|BL|SH|TS|FZ)*(?:DZ|RA|SN|SG|GR|BR|FG|FU|HZ|DU|SA|SQ)+(?=\s|$)/g)||[]).forEach(t=>{t=t.trim();const inten=t[0]==='-'?'kuchsiz ':t[0]==='+'?'kuchli ':'',c=t.replace(/^[-+]/,''),code=(c.match(/(DZ|RA|SN|SG|GR|BR|FG|FU|HZ|DU|SA|SQ)/)||[])[1],phen=/SH/.test(c)&&code==='RA'?'jala':/SH/.test(c)&&code==='SN'?(t[0]==='+'?'qor':'yengil qor'):WX[code]||c;o.push((/SH/.test(c)&&code==='SN'?(t[0]==='+'?'kuchli ':''):inten)+(/FZ/.test(c)?'muzlagan ':'')+(/TS/.test(c)?'momaqaldiroqli ':'')+phen)});return o.join(', ')||'yoʻq'}
 function fcast(m,di0){const di=di0==null?DF.findIndex(f=>inF([m.lon,m.lat],f)):di0;if(di<0||frames.length<=LN)return null;const t0=new Date(m.t).getTime(),lg=v=>Math.log(Math.max(50,Math.min(1e4,v))),ms=frames.slice(LN-1).map(f=>[new Date(f.t).getTime(),lg(f.d[di])]),
  ip=t=>{if(t<=ms[0][0])return ms[0][1];for(let i=1;i<ms.length;i++)if(t<=ms[i][0]){const[a,x]=ms[i-1],[b,y]=ms[i];return x+(y-x)*(t-a)/(b-a)}return ms.at(-1)[1]},b=lg(m.vis)-ip(t0),v=[],l=[];
  for(let q=0;q<=4;q++){const t=t0+q*18e5,x=Math.exp(ip(t)+b*(1-q/4)),r=x<1000?Math.round(x/50)*50:Math.round(x/100)*100;v.push(q?(r>=9500?9999:r):m.vis);l.push(hm(new Date(t)))}return{v,l}}
@@ -189,7 +189,7 @@ const TD=(la,lo,m)=>{if(m){let v=stT(m);if(v==null)v=rawT(m.raw);if(v==null){con
 function phOf(raw,vis){const tk=(raw.match(/(?:^|\s)[-+]?(?:VC|MI|BC|PR|DR|BL|SH|TS|FZ)*(?:DZ|RA|SN|SG|GR|BR|FG|FU|HZ|DU|SA|SQ)+(?=\s|$)/g)||[]).map(t=>t.trim()),
  f=re=>tk.find(t=>re.test(t.replace(/^[-+]/,''))),I=t=>t[0]==='-'?'KUCHSIZ ':t[0]==='+'?'KUCHLI ':'',fogOK=cls(vis)!==0;let t;
  if(fogOK){if(f(/FG/))return[0,'TUMAN','fog'];if(f(/BR/))return[0,'SIYRAK TUMAN','fog']}
- if(t=f(/SN/))return[0,(I(t)+(/SH/.test(t)?'ARALASH YOGʻINGARCHILIK':/BL/.test(t)?'QOR BOʻRONI':'QOR')).trim(),'snow'];
+ if(t=f(/SN/))return[0,(/SH/.test(t)?(t[0]==='+'?'KUCHLI QOR':'YENGIL QOR'):I(t)+(/BL/.test(t)?'QOR BOʻRONI':'QOR')).trim(),'snow'];
  if(t=f(/SG/))return[0,'QOR DONALARI','snow'];
  if(t=f(/SHRA/))return[0,I(t)?I(t)+'JALA':'JALA','rain'];
  if(t=f(/RA/))return[0,I(t)+'YOMGʻIR','rain'];
@@ -200,7 +200,7 @@ function phOf(raw,vis){const tk=(raw.match(/(?:^|\s)[-+]?(?:VC|MI|BC|PR|DR|BL|SH
 const wwI=(c,a,b,d)=>c===a?'KUCHSIZ ':c===d?'KUCHLI ':'';
 function wwMap(c){c=Math.round(+c);if(!isFinite(c))return null;
  if(c>=95&&c<=99)return[0,'MOMAQALDIROQ','storm'];
- if(c===85||c===86)return[0,wwI(c,85,0,86)+'ARALASH YOGʻINGARCHILIK','snow'];
+ if(c===85||c===86)return[0,c===86?'KUCHLI QOR':'YENGIL QOR','snow'];
  if(c===68||c===69||c===83||c===84)return[0,'ARALASH YOGʻINGARCHILIK','snow'];
  if(c>=70&&c<=75)return[0,wwI(c,71,0,75)+'QOR','snow'];if(c===77)return[0,'QOR DONALARI','snow'];
  if(c===66||c===67)return[0,'MUZLAGAN YOMGʻIR','rain'];
