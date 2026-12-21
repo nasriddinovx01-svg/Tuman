@@ -498,9 +498,9 @@ def _segs(c, w, closed, step=0.03):
         for j in range(k): yield (x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k, x0 + (x1 - x0) * (j + 1) / k, y0 + (y1 - y0) * (j + 1) / k, w)
 
 def load_water(cens):
-    """data/water.json (prep_water.py yaratadi) -> har tuman uchun {wpi: 0..1 suv yaqinligi indeksi, wd: eng yaqin suvgacha km}. Fayl yoʻq boʻlsa None."""
+    """tayyor data/water.json -> har tuman uchun {wpi: 0..1 suv yaqinligi indeksi, wd: eng yaqin suvgacha km}. Fayl yoʻq boʻlsa None."""
     p = next((q for q in (D('data', 'water.json'), D('water.json')) if os.path.exists(q)), None)
-    if not p: print('data/water.json yoʻq: suv hisobga olinmaydi (prep_water.py ni ishga tushiring)', file=sys.stderr); return None
+    if not p: print('data/water.json yoʻq: suv hisobga olinmaydi', file=sys.stderr); return None
     W = json.load(open(p, encoding='utf-8')); grid = {}; lakes = []
     def add(sg):
         for x0, y0, x1, y1, w in sg:
