@@ -70,6 +70,19 @@ def parse(elements):
                 if a >= MIN_LAKE_KM2: lakes.append(dict(c=thin(r), a=round(a, 2)))
     return rivers, lakes, canals
 
+def extra_geojson():
+    """data/water_extra.geojson (ixtiyoriy, qoʻlda chizilgan kanallar/suvlar) -> extra yozuvlari."""
+    fp = os.path.join(ROOT, 'data', 'water_extra.geojson')
+    if not os.path.exists(fp): return []
+    with open(fp, encoding='utf-8') as f: feats = json.load(f).get('features', [])
+    out = []
+    for ft in feats:
+        g = ft.get('geometry') or {}; t = g.get('type'); c = g.get('coordinates')
+        w = (ft.get('properties') or {}).get('w', 0.5)
+        parts = [c] if t == 'LineString' else c if t == 'MultiLineString' else [c[0]] if t == 'Polygon' else [q[0] for q in c] if t == 'MultiPolygon' else []
+        out += [dict(c=[p[:2] for p in q], w=w, poly=t.endswith('Polygon'), src='geojson') for q in parts]
+    return out
+
 def main():
     seen = {}
     lat = S
@@ -87,10 +100,10 @@ def main():
     if not rivers or not lakes: sys.exit('Natija shubhali (daryo yoki koʻl yoʻq); water.json oʻzgartirilmadi')
     manual = []
     if os.path.exists(OUT):   # qoʻlda qoʻshilgan "extra" yozuvlar saqlanadi
-        with open(OUT, encoding='utf-8') as f: manual = [x for x in json.load(f).get('extra', []) if x.get('src') != 'osm']
+        with open(OUT, encoding='utf-8') as f: manual = [x for x in json.load(f).get('extra', []) if x.get('src') not in ('osm', 'geojson')]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT + '.tmp', 'w', encoding='utf-8') as f:
-        json.dump(dict(rivers=rivers, lakes=lakes, extra=manual + canals), f, separators=(',', ':'))
+        json.dump(dict(rivers=rivers, lakes=lakes, extra=manual + extra_geojson() + canals), f, separators=(',', ':'))
     os.replace(OUT + '.tmp', OUT)
     print(f'{OUT}: daryo {len(rivers)}, koʻl {len(lakes)}, kanal {len(canals)}', file=sys.stderr)
 
