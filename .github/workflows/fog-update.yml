@@ -6,10 +6,6 @@ on:
     - cron: '10,40 * * * *'
   workflow_dispatch:
     inputs:
-      rebuild_water:
-        description: 'Daryo/koʻl maʼlumotini (data/water.json) qaytadan yaratish'
-        type: boolean
-        default: false
       rebuild_terrain:
         description: 'Relyefni (data/terrain.json) qaytadan hisoblash'
         type: boolean
@@ -34,13 +30,6 @@ jobs:
           path: .private
           key: private-${{ github.run_id }}
           restore-keys: private-
-
-      # Daryo, koʻl, kanal: OpenStreetMap (Overpass). data/water.json yoʻq boʻlsa yaratiladi, keyin commit qilinadi.
-      - name: Daryo va koʻllar (OpenStreetMap) -> data/water.json
-        if: ${{ hashFiles('data/water.json') == '' || inputs.rebuild_water }}
-        timeout-minutes: 30
-        continue-on-error: true
-        run: python scripts/prep_water.py
 
       - name: Eski relyefni oʻchirish (qayta hisoblash uchun)
         if: ${{ inputs.rebuild_terrain }}
