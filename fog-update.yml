@@ -1,0 +1,97 @@
+name: Tuman maʼlumotini yangilash
+on:
+  schedule:
+    # Har soatning 10 va 40-daqiqasida: METAR/SYNOP (:00 va :30 da chiqadi) tarqalib ulgurgan boʻladi.
+    # GitHub cron bir necha daqiqa kechikishi mumkin; shuning uchun :00/:30 ga yaqin emas, ataylab :10/:40.
+    - cron: '10,40 * * * *'
+  workflow_dispatch:
+    inputs:
+      rebuild_water:
+        description: 'Daryo/koʻl maʼlumotini (data/water.json) qaytadan yaratish'
+        type: boolean
+        default: false
+      rebuild_terrain:
+        description: 'Relyefni (data/terrain.json) qaytadan hisoblash'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: fog-update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: "Yopiq kesh (.private; repoga commit qilinmaydi: model keshi, arxivlar, SYNOP)"
+        uses: actions/cache@v4
+        with:
+          path: .private
+          key: private-${{ github.run_id }}
+          restore-keys: private-
+
+      # Daryo, koʻl, kanal: OpenStreetMap (Overpass). data/water.json yoʻq boʻlsa yaratiladi, keyin commit qilinadi.
+      - name: Daryo va koʻllar (OpenStreetMap) -> data/water.json
+        if: ${{ hashFiles('data/water.json') == '' || inputs.rebuild_water }}
+        timeout-minutes: 30
+        continue-on-error: true
+        run: python scripts/prep_water.py
+
+      - name: Eski relyefni oʻchirish (qayta hisoblash uchun)
+        if: ${{ inputs.rebuild_terrain }}
+        run: rm -f data/terrain.json
+
+      # Bir martalik: model keshi va verify.csv endi .private da; repodagi eskisini kuzatuvdan chiqaramiz (fayl yangilanmaydi).
+      - name: Eski kesh fayllarini repodan chiqarish
+        continue-on-error: true
+        run: git rm -q -f --ignore-unmatch data/model.json
+
+      # 1) ASOSIY natija (data/fog.json): xavfsiz rejim, yangi mantiqlarning HAMMASI oʻchiq (eski xulq).
+      #    Yangi mantiq oʻzini oqlaganidan keyin shu qadamdagi FOG_* qatorlarini olib tashlang.
+      - name: "Maʼlumotni olish: asosiy (METAR + Open-Meteo + SYNOP + relyef + suv)"
+        env:
+          FOG_CONSENSUS: '0'
+          FOG_GEOMEAN: '0'
+          FOG_TAU_ADAPTIVE: '0'
+          FOG_NEWSIGNS: '0'
+          FOG_TREND_TAF: '0'
+          FOG_DIURN: '0'
+        run: |
+          mkdir -p data
+          python scripts/fetch_fog.py
+
+      # 2) SHADOW (data/fog_new.json): hamma yangi mantiq yoqilgan, xaritaga chiqmaydi, faqat solishtirish uchun.
+      #    Model keshi va METAR/SYNOP umumiy: qoʻshimcha soʻrovlar deyarli yoʻq. Xato boʻlsa asosiy natijaga taʼsir qilmaydi.
+      - name: "Maʼlumotni olish: shadow (yangi mantiq)"
+        continue-on-error: true
+        env:
+          FOG_TAG: _new
+        run: python scripts/fetch_fog.py
+
+      - name: Tuman nuqtalari, relyef va suv xulosasi
+        continue-on-error: true
+        run: python scripts/fetch_fog.py geo
+
+      - name: Aniqlik hisoboti (lead=0) va prognoz aniqligi (asosiy va shadow)
+        continue-on-error: true
+        run: |
+          {
+            echo '### Asosiy (eski mantiq)'; echo '```'
+            [ -f .private/verify.csv ] && python scripts/fetch_fog.py report || echo "verify.csv hali yoʻq"
+            python scripts/fetch_fog.py score || true
+            echo '```'; echo '### Shadow (yangi mantiq)'; echo '```'
+            FOG_TAG=_new python scripts/fetch_fog.py score || true
+            echo '```'
+          } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit
+        run: |
+          git config user.name "fog-bot"
+          git config user.email "fog-bot@users.noreply.github.com"
+          git add -A data
+          git diff --cached --quiet || (git commit -m "fog: $(date -u +%H:%M)Z" && git pull --rebase --autostash && git push)
