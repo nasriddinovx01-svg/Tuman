@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tuman monitoringi: METAR + Open-Meteo -> data/fog.json (har 30 daqiqada).
 Faqat standart kutubxona. Rejimlar: (boʻsh)=asosiy yurish | stations | hide | names | geo | report | score [--thr 1000] | tune data/districts.json tartibi bilan bir xil tartibda ishlaydi."""
-import bisect, hashlib, json, math, os, re, sys, time, urllib.parse, urllib.request
+import bisect, hashlib, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import satfog
 
@@ -51,6 +52,35 @@ def get(url, tries=3, timeout=40):
         except Exception as e:
             print('ogohlantirish:', url[:90], e, file=sys.stderr); time.sleep(2 * (i + 1))
     return None
+
+# ---------- Ogimet: limitni asrash ----------
+# Ogimet aniq limit raqamini eʼlon qilmagan: soʻrovlar orasida pauza, rad javobida bir soat toʻxtash.
+OGI_GAP = float(os.environ.get('FOG_OGI_GAP', '20'))     # s: soʻrovlar orasi
+OGI_WAIT = float(os.environ.get('FOG_OGI_WAIT', '3600'))  # s: kvota rad etgandan keyingi tanaffus
+OGI_METAR_MAX = int(os.environ.get('FOG_OGI_METAR_MAX', '3'))
+_ogi_last = [0.0]
+
+def ogimet(url):
+    """Javob matni yoki None. Qayta urinmaydi; kvota xabari kelsa .private/ogimet_block.json ga vaqt yozadi."""
+    bp = PD('ogimet_block.json')
+    try:
+        with open(bp) as f:
+            if time.time() < json.load(f)['until']: return None
+    except (OSError, ValueError, KeyError): pass
+    time.sleep(max(0.0, _ogi_last[0] + OGI_GAP - time.time()))
+    code = 200
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=90) as r: txt = r.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as ex: code, txt = ex.code, ex.read().decode('utf-8', 'replace')
+    except Exception as ex:
+        print('ogohlantirish: Ogimet', ex, file=sys.stderr); return None
+    finally: _ogi_last[0] = time.time()
+    if code == 429 or 'quota limit' in txt.lower():
+        with open(bp, 'w') as f: json.dump(dict(until=time.time() + OGI_WAIT), f)
+        print('Ogimet kvotasi tugadi: soʻrovlar vaqtincha toʻxtatildi', file=sys.stderr); return None
+    if code != 200:
+        print('ogohlantirish: Ogimet HTTP', code, file=sys.stderr); return None
+    return txt
 
 def polys(f):
     g = f['geometry']
@@ -115,14 +145,19 @@ def parse_metar(raw, now):
     for x in body[2:]:
         if x == 'CAVOK': vis = 9999; break
         if re.fullmatch(r'\d{4}', x): vis = int(x); break
+        mi = re.fullmatch(r'P?(\d{1,2})SM', x)
+        if mi: vis = min(9999, int(int(mi.group(1)) * 1609.34)); break
     m = re.search(r'\s(M?\d{2})/(M?\d{2})?\s', ' ' + ' '.join(body) + ' ')
     cv = lambda s: None if not s else -int(s[1:]) if s[0] == 'M' else int(s)
     temp, dew = (cv(m.group(1)), cv(m.group(2))) if m else (None, None)
     wx = [x for x in body[2:] if re.fullmatch(r'[-+]?(VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|PL|GR|GS|BR|FG|FU|HZ|DU|SA|SQ|DS|SS)+', x)]
+    if vis is None:   # koʻrinish berilmagan: tuman yozilgan boʻlsa 500 m, aks holda xabar tashlanadi
+        if not any(x.lstrip('+-') in ('FG', 'FZFG') for x in wx): return None
+        vis = 500
     low = any(int(b) <= 50 for a, b in re.findall(r'\b(BKN|OVC)(\d{3})', ' '.join(body)))   # past bulut: baza <= 5000 fut, BKN/OVC
     try: trend = parse_trend(tk, t)
     except Exception: trend = []
-    return dict(icao=icao, t=t, raw=raw, vis=vis if vis is not None else 9999, temp=temp, dew=dew, wx=wx, low=low, trend=trend)
+    return dict(icao=icao, t=t, raw=raw, vis=vis, temp=temp, dew=dew, wx=wx, low=low, trend=trend)
 
 def metar_lines(text, now):
     out = []
@@ -158,11 +193,13 @@ def fetch_metar(stations, now, pre=None):
     if miss:
         for o in metar_lines(get(f"https://aviationweather.gov/api/data/metar?ids={','.join(miss)}&format=raw&hours=8"), now):
             if o['icao'] in by: by[o['icao']].append(o)
-    for s in stations:  # zaxira: Ogimet
-        if by[s['icao']]: continue
-        b, e = (now - timedelta(hours=8)).strftime('%Y%m%d%H%M'), now.strftime('%Y%m%d%H%M')
-        for o in metar_lines(get(f"https://www.ogimet.com/cgi-bin/getmetar?icao={s['icao']}&begin={b}&end={e}"), now):
-            if o['icao'] == s['icao']: by[s['icao']].append(o)
+    left = [s['icao'] for s in stations if not by[s['icao']]]   # zaxira: Ogimet, bir yurishda cheklangan son
+    if left:
+        k = int(now.timestamp() // 1800) * OGI_METAR_MAX % len(left)   # navbat har yurishda siljiydi
+        for icao in (left[k:] + left[:k])[:OGI_METAR_MAX]:
+            b, e = (now - timedelta(hours=8)).strftime('%Y%m%d%H%M'), now.strftime('%Y%m%d%H%M')
+            for o in metar_lines(ogimet(f"https://www.ogimet.com/cgi-bin/getmetar?icao={icao}&begin={b}&end={e}"), now):
+                if o['icao'] == icao: by[icao].append(o)
     for k in by:
         seen = {}; [seen.__setitem__(o['t'], o) for o in by[k]]
         by[k] = [seen[t] for t in sorted(seen)]
@@ -322,7 +359,7 @@ def calib_bias(stations, obs_by, home, cens, P, ts, now):
     ws_ = sum(w for *_, w in pts)
     return sb, len(pts), (sum(b * w for _, _, b, w in pts) / ws_ if ws_ > 0 else None)
 
-# ---------- RELYEF (Open-Meteo Elevation, Copernicus DEM) va SUV (data/water.json: HydroRIVERS + HydroLAKES + ixtiyoriy kanallar) ----------
+# ---------- RELYEF (AWS Terrain Tiles) va SUV (data/water.json: HydroRIVERS + HydroLAKES + ixtiyoriy kanallar) ----------
 TERR = {'elev_d': None, 'elev_s': {}}
 
 def pts_sig(pts): return hashlib.md5(','.join(f'{c[0]:.3f},{c[1]:.3f}' for c in pts).encode()).hexdigest()[:12]
@@ -330,16 +367,35 @@ def pts_sig(pts): return hashlib.md5(','.join(f'{c[0]:.3f},{c[1]:.3f}' for c in 
 def offset(lon, lat, km, brg):
     b = math.radians(brg); return (lon + km * math.sin(b) / (111.32 * math.cos(math.radians(lat))), lat + km * math.cos(b) / 110.57)
 
+DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'   # AWS Open Data, kalitsiz
+DEM_Z = int(os.environ.get('FOG_DEM_Z', '12'))   # 12: piksel ~29 m (40° kenglikda); manba SRTM ~30 m
+
 def elev_api(pts):
-    out = []
-    for i in range(0, len(pts), 100):
-        ch = pts[i:i + 100]
-        q = urllib.parse.urlencode(dict(latitude=','.join(f'{p[1]:.4f}' for p in ch), longitude=','.join(f'{p[0]:.4f}' for p in ch)))
-        txt = get('https://api.open-meteo.com/v1/elevation?' + q, tries=2, timeout=30)
-        try: el = json.loads(txt)['elevation'] if txt else None
-        except (ValueError, KeyError): el = None
-        if not el or len(el) != len(ch): return None
-        out += el; time.sleep(0.3)
+    """[(lon, lat)] -> [balandlik, m] yoki None. Har plitka bir marta yuklanadi."""
+    n = 2 ** DEM_Z; tiles = {}
+    for i, (lon, lat) in enumerate(pts):
+        fx = (lon + 180) / 360 * n; r = math.radians(lat)
+        fy = (1 - math.asinh(math.tan(r)) / math.pi) / 2 * n
+        tiles.setdefault((int(fx), int(fy)), []).append((i, int(fx % 1 * 256), int(fy % 1 * 256)))
+    def load(key):
+        url = DEM_URL.format(z=DEM_Z, x=key[0], y=key[1])
+        for t in range(3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as resp: return resp.read()
+            except Exception as ex:
+                if t == 2: print('relyef plitkasi olinmadi:', url, ex, file=sys.stderr); return None
+                time.sleep(2 * (t + 1))
+    out = [None] * len(pts); keys = list(tiles)
+    print(f'relyef: {len(keys)} ta plitka (z{DEM_Z})', file=sys.stderr)
+    with ThreadPoolExecutor(8) as pool:
+        for i0 in range(0, len(keys), 64):   # boʻlib: xotirada koʻpi bilan 64 plitka
+            part = keys[i0:i0 + 64]
+            for key, buf in zip(part, pool.map(load, part)):
+                if buf is None: return None
+                try: w, _, px = satfog.png_rgb(buf)
+                except Exception as ex: print('relyef plitkasi oʻqilmadi:', ex, file=sys.stderr); return None
+                for i, cx, cy in tiles[key]:
+                    c = px[cy * w + cx]; out[i] = c[0] * 256 + c[1] + c[2] / 256 - 32768
     return out
 
 def load_terrain(cens, stations):
@@ -361,7 +417,7 @@ def load_terrain(cens, stations):
                 v = el[i * k:(i + 1) * k]; ec = v[0]; rings = [v[1 + 8 * j:9 + 8 * j] for j in range(len(RING_KM))]
                 m = sum(sum(r) / len(r) for r in rings) / len(rings)
                 d.append(dict(e=round(ec), tpi=round(ec - m, 1), rel=round(max(v) - min(v))))
-        else: print('relyef olinmadi (Open-Meteo Elevation); relyefsiz davom etadi', file=sys.stderr)
+        else: print('relyef olinmadi (AWS Terrain Tiles); relyefsiz davom etadi', file=sys.stderr)
     # SYNOP stansiyalar balandligi ochiq terrain.json ga tushmaydi: .private/terrain_synop.json da
     sp = PD('terrain_synop.json'); esp = {}
     if os.path.exists(sp):
@@ -468,7 +524,7 @@ def parse_synop(line):
     if w7 and ix == '1' and w7[1:3].isdigit(): ww = int(w7[1:3])
     vis = synop_vis(vv)
     if ww is not None:
-        if 40 <= ww <= 49: vis = min(vis, 1000) if vis else 500        # tuman
+        if 42 <= ww <= 49: vis = min(vis, 900) if vis else 500         # tuman (40-41: uzoqda/parcha, koʻrinish oʻzgarmaydi)
         elif ww in (10, 11, 12): vis = min(vis, 4900) if vis else 3000  # tumanchalik
     if vis is None: return None
     return dict(t=t, vis=vis, temp=tmp('1'), dew=tmp('2'), ww=ww)
@@ -675,7 +731,7 @@ def pgk_obs(now):
         if vis is None: continue
         ww = ru_ww(cs[j + 5])
         if ww is not None:
-            if 40 <= ww <= 49: vis = min(vis, 1000)
+            if 42 <= ww <= 49: vis = min(vis, 900)
             elif ww in (10, 11, 12): vis = min(vis, 4900)
         out.setdefault(m.group(1), []).append(dict(t=t, vis=min(vis, 9999), temp=_num(cs[j + 7]), dew=_num(cs[j + 8]), ww=ww))
     print(f'pogodaiklimat: {len(out)} ta stansiya', file=sys.stderr)
@@ -736,8 +792,9 @@ def district_wx(cens, stations, obs_by, home, now, P=None, ts=None):
 
 SYN_DIAG = dict(req=0, ogimet=0, ncei=0, pgk=0, empty=[], heads=[])
 
-def fetch_synop(stations, now, per_run=140, min_age=3300):
-    """Har stansiya ~soatda bir marta, bir yurishda eng koʻpi per_run ta soʻrov (Ogimetni ortiqcha yuklamaslik uchun)."""
+def fetch_synop(stations, now, per_run=40, min_age=3300):
+    """SYNOP WMO indeksining dastlabki 2 raqami boʻyicha guruhlab olinadi (bitta guruh = bitta soʻrov).
+    per_run: bir yurishda NCEI zaxirasiga soʻrovlar chegarasi."""
     cp = PD('synop.json'); cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else {}
     P = lambda s: datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
     # pogodaiklimat.ru: bitta soʻrov = butun Oʻzbekiston; ww (hodisa) bor kuzatuvlar Ogimet/NCEI dan ustun turadi
@@ -752,28 +809,38 @@ def fetch_synop(stations, now, per_run=140, min_age=3300):
             if k in o2 and o2[k].get('ww') is not None: continue
             o2[k] = dict(t=k, vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=o['ww'])
         c['obs'] = [o2[k] for k in sorted(o2) if (now - P(k)).total_seconds() < 8 * 3600]; SYN_DIAG['pgk'] += 1
-    n = 0
-    for s in sorted(stations, key=lambda s: cache.get(s['wmo'], {}).get('fetched', '')):
-        c = cache.get(s['wmo'], {})
-        if c.get('fetched') and (now - P(c['fetched'])).total_seconds() < min_age: continue
-        if n >= per_run: break
-        n += 1
-        b, e = (now - timedelta(hours=7)).strftime('%Y%m%d%H%M'), now.strftime('%Y%m%d%H%M')
-        txt = get(f"https://www.ogimet.com/cgi-bin/getsynop?block={s['wmo']}&begin={b}&end={e}", tries=2, timeout=30); time.sleep(1)
-        SYN_DIAG['req'] += 1; head = (txt or '')[:80].replace('\n', ' '); txt = txt or ''; got = False
-        old = {o['t']: o for o in c.get('obs', [])}
-        for line in txt.splitlines():
-            try: o = parse_synop(line)
-            except Exception as ex: print('SYNOP satri oʻqilmadi:', ex, file=sys.stderr); continue
-            if o: old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=o['ww']); got = True
-        if got: SYN_DIAG['ogimet'] += 1
-        if not old:  # Ogimet boʻsh: NCEI (ISD) zaxirasi
-            for o in ncei_obs(s['wmo'], now): old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=None); got = True
-            if got: SYN_DIAG['ncei'] += 1
-            elif len(SYN_DIAG['heads']) < 3: SYN_DIAG['heads'].append(head or '(javob yoʻq)')
-        keep = [old[k] for k in sorted(old) if (now - P(k)).total_seconds() < 8 * 3600]
-        cache[s['wmo']] = dict(fetched=iso(now), obs=keep)
-        if not keep: SYN_DIAG['empty'].append(s['wmo'])
+    groups = {}
+    for s in stations: groups.setdefault(s['wmo'][:2], []).append(s['wmo'])
+    age = lambda w: (now - P(cache[w]['fetched'])).total_seconds() if cache.get(w, {}).get('fetched') else 1e12
+    b, e = (now - timedelta(hours=7)).strftime('%Y%m%d%H%M'), now.strftime('%Y%m%d%H%M')
+    n_ncei = 0
+    # 38 (Oʻzbekiston) birinchi, qolganlari eskirganligi boʻyicha
+    for pre, wmos in sorted(groups.items(), key=lambda g: (g[0] != '38', -max(map(age, g[1])))):
+        if max(map(age, wmos)) < min_age: continue
+        txt = ogimet(f"https://www.ogimet.com/cgi-bin/getsynop?block={pre}&begin={b}&end={e}")
+        SYN_DIAG['req'] += 1
+        lines = {}
+        for line in (txt or '').splitlines(): lines.setdefault(line.split(',', 1)[0], []).append(line)
+        ok = bool(lines.keys() & set(wmos))
+        if not ok and txt is not None and len(SYN_DIAG['heads']) < 3: SYN_DIAG['heads'].append(txt[:80].replace('\n', ' ') or '(boʻsh javob)')
+        for w in sorted(wmos, key=age, reverse=True):
+            c = cache.get(w, {}); old = {o['t']: o for o in c.get('obs', [])}; got = False
+            for line in lines.get(w, []):
+                try: o = parse_synop(line)
+                except Exception as ex: print('SYNOP satri oʻqilmadi:', ex, file=sys.stderr); continue
+                if not o: continue
+                k = iso(o['t']); got = True
+                if o['ww'] is None and old.get(k, {}).get('ww') is not None: continue
+                old[k] = dict(t=k, vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=o['ww'])
+            if got: SYN_DIAG['ogimet'] += 1
+            old = {k: v for k, v in old.items() if (now - P(k)).total_seconds() < 8 * 3600}
+            if not old and n_ncei < per_run:
+                n_ncei += 1
+                for o in ncei_obs(w, now): old[iso(o['t'])] = dict(t=iso(o['t']), vis=o['vis'], temp=o['temp'], dew=o['dew'], ww=None)
+                if old: SYN_DIAG['ncei'] += 1
+            cache[w] = dict(c, obs=[old[k] for k in sorted(old)])
+            if ok: cache[w]['fetched'] = iso(now)
+            if not old: SYN_DIAG['empty'].append(w)
     with open(cp + '.tmp', 'w', encoding='utf-8') as f: json.dump(cache, f, separators=(',', ':'), ensure_ascii=False)
     os.replace(cp + '.tmp', cp)
     return {w: [dict(o, t=P(o['t'])) for o in c['obs']] for w, c in cache.items() if c.get('obs')}
