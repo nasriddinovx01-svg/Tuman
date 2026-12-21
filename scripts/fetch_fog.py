@@ -26,7 +26,7 @@ DZ0 = 250.0     # m: stansiya va tuman balandligi farqi shundan oshsa, METAR vaz
 RING_KM = (5.0, 10.0)   # shundan quruq boʻlsa model koʻrinishi 5 km+ ga koʻtariladi
 TAU_H = 3.0     # soat: kuzatuv tuzatmasining bazaviy soʻnishi; adaptive_tau() uni TAU_MIN..TAU_MAX oraligʻida oʻzgartiradi
 TAU_MIN, TAU_MAX = 1.5, 8.0
-MODEL_TTL_H = 3.0   # model keshi: modellar ~6 soatda yangilanadi, shuning uchun har soat emas
+MODEL_TTL_H = float(os.environ.get('FOG_MODEL_TTL_H', '6'))   # model keshi: modellar ~6 soatda yangilanadi, shuning uchun har soat emas
 MODEL_VER = 3       # kesh formati; oshirilsa kesh yangidan olinadi
 MODELS = tuple(m for m in os.environ.get('FOG_MODELS', 'ecmwf_ifs025,gfs_global,icon_global').split(',') if m)   # konsensus uchun qoʻshimcha modellar ('' = oʻchirish)
 HOLD = {x for x in os.environ.get('FOG_HOLDOUT', '').split(',') if x}   # faqat baholash uchun, kalibrlash/tuzatmaga kirmaydigan stansiyalar (masalan UZTT,UZSS)
@@ -51,6 +51,51 @@ def get(url, tries=3, timeout=40):
                 return r.read().decode('utf-8', 'replace')
         except Exception as e:
             print('ogohlantirish:', url[:90], e, file=sys.stderr); time.sleep(2 * (i + 1))
+    return None
+
+# ---------- Open-Meteo: limitni asrash ----------
+# Bepul tarif: ~600/daqiqa, 5000/soat, 10000/kun. Bitta soʻrov "vazni" nuqtalar va oʻzgaruvchilar soniga qarab oshadi.
+OM_PER_MIN = float(os.environ.get('FOG_OM_PER_MIN', '300'))   # daqiqasiga sarflanadigan vazn (zaxira bilan: GitHub IP umumiy)
+_om_log = []   # (vaqt, vazn)
+
+def om_weight(url):
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    n = len(q['latitude'][0].split(','))
+    nv = len(q['hourly'][0].split(',')) * len(q.get('models', ['x'])[0].split(','))
+    days = (int(q.get('past_hours', ['0'])[0]) + int(q.get('forecast_hours', ['168'])[0])) / 24
+    return n * max(1.0, nv / 10) * max(1.0, days / 14)
+
+def om_get(url, tries=3, timeout=40):
+    """get() kabi, lekin soʻrovlarni vaqtga taqsimlaydi. 429 (daqiqalik) -> kutadi; soatlik/kunlik -> vaqtincha toʻxtaydi."""
+    bp = PD('openmeteo_block.json')
+    try:
+        with open(bp) as f:
+            if time.time() < json.load(f)['until']: return None
+    except (OSError, ValueError, KeyError): pass
+    w = om_weight(url)
+    for i in range(tries):
+        while True:   # soʻnggi 60 soniyadagi sarf limitdan oshmasin
+            now = time.time(); _om_log[:] = [x for x in _om_log if now - x[0] < 60]
+            if not _om_log or sum(x[1] for x in _om_log) + w <= OM_PER_MIN: break
+            time.sleep(60 - (now - _om_log[0][0]) + 0.5)
+        _om_log.append((time.time(), w))
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+                return r.read().decode('utf-8', 'replace')
+        except urllib.error.HTTPError as ex:
+            body = ex.read().decode('utf-8', 'replace')
+            print('ogohlantirish: Open-Meteo HTTP', ex.code, body[:150], file=sys.stderr)
+            if ex.code == 429:
+                low = body.lower()
+                if 'hourly' in low or 'daily' in low:
+                    t = time.time(); step = 86400 if 'daily' in low else 3600
+                    with open(bp, 'w') as f: json.dump(dict(until=(t // step + 1) * step), f)
+                    return None
+                if i + 1 < tries: time.sleep(65)
+            elif ex.code < 500: return None
+            else: time.sleep(5 * (i + 1))
+        except Exception as ex:
+            print('ogohlantirish: Open-Meteo', ex, file=sys.stderr); time.sleep(5 * (i + 1))
     return None
 
 # ---------- Ogimet: limitni asrash ----------
@@ -219,7 +264,8 @@ def probe_extra():
     ok = []
     for k, name in EXTRA.items():
         q = urllib.parse.urlencode(dict(latitude=41.3, longitude=69.2, hourly=name, forecast_hours=2, timezone='GMT'))
-        txt = get('https://api.open-meteo.com/v1/forecast?' + q, tries=1, timeout=20)
+        txt = om_get('https://api.open-meteo.com/v1/forecast?' + q, timeout=20)
+        if not txt: return None   # soʻrov oʻtmadi: chala roʻyxat keshga yozilmasin
         try: h = json.loads(txt)['hourly'] if txt else {}
         except (ValueError, KeyError): h = {}
         if name in h and any(x is not None for x in h[name]): ok.append(k)
@@ -232,13 +278,14 @@ def fetch_model(cens, now, cache):
     good = lambda c: bool(c) and c.get('ver') == MODEL_VER and 'okvars' in c and len(c.get('pts', [])) == len(cens)
     if good(cache) and now.timestamp() - cache.get('at', 0) < MODEL_TTL_H * 3600: return cache
     okvars = cache['okvars'] if good(cache) else probe_extra()
+    if okvars is None: sys.exit('Open-Meteo maʼlumoti olinmadi')
     want = dict(BASE, **{k: EXTRA[k] for k in okvars})
     pts, elev, times = [], [], None
     for i in range(0, len(cens), 50):
         ch = cens[i:i + 50]
         q = urllib.parse.urlencode(dict(latitude=','.join(f'{c[1]:.3f}' for c in ch), longitude=','.join(f'{c[0]:.3f}' for c in ch),
             hourly=','.join(want.values()), past_hours=24, forecast_hours=17, timezone='GMT', wind_speed_unit='ms'))
-        txt = get('https://api.open-meteo.com/v1/forecast?' + q)
+        txt = om_get('https://api.open-meteo.com/v1/forecast?' + q)
         if not txt: pts = None; break
         j = json.loads(txt); j = j if isinstance(j, list) else [j]
         for r in j:
@@ -988,7 +1035,7 @@ def fetch_multi(cens, old=None):
                 ch = cens[i:i + 50]
                 q = urllib.parse.urlencode(dict(latitude=','.join(f'{c[1]:.3f}' for c in ch), longitude=','.join(f'{c[0]:.3f}' for c in ch),
                     hourly=','.join(keys.values()), models=m, past_hours=24, forecast_hours=17, timezone='GMT', wind_speed_unit='ms'))
-                txt = get('https://api.open-meteo.com/v1/forecast?' + q, tries=2)
+                txt = om_get('https://api.open-meteo.com/v1/forecast?' + q)
                 try: j = json.loads(txt) if txt else None
                 except ValueError: j = None
                 if not j or (isinstance(j, dict) and j.get('error')): ok = False; break
@@ -1278,6 +1325,9 @@ def main():
     try: cache = json.load(open(cp, encoding='utf-8')) if os.path.exists(cp) else None
     except ValueError: cache = None
     model = fetch_model(cens, now, cache)
+    if model is not cache:   # darhol saqlanadi: keyingi qismda xato boʻlsa ham qayta yuklanmaydi
+        with open(cp + '.tmp', 'w', encoding='utf-8') as f: json.dump(model, f, separators=(',', ':'), ensure_ascii=False)
+        os.replace(cp + '.tmp', cp)
     mst = [s for s in stations if s.get('type', 'metar') == 'metar']; sst = [s for s in stations if s.get('type') == 'synop']
     obs_by = fetch_metar(mst, now, pre); obs_by.update(fetch_synop(sst, now))
     obs_use = {k: v for k, v in obs_by.items() if k not in HOLD}   # HOLD stansiyalar faqat baholash uchun: kalibrlash/tuzatmaga kirmaydi
