@@ -823,19 +823,23 @@ def district_wx(cens, stations, obs_by, home, now, P=None, ts=None):
         if (now - L['t']).total_seconds() > (14400 if s.get('type') == 'synop' else 5400): continue
         w = wx_of(L)
         if w is not None: cand.append((k, s, w))
-    d, cc = [], []
+    d, cc, da = [], [], []
     for i, c in enumerate(cens):
-        best = None
+        best = None   # (masofa, hodisa muhimligi, belgi): bir tumandagi stansiyalardan eng muhim hodisa olinadi
         for k, s, w in cand:
             dist = 0.0 if i in home.get(k, ()) else hav(c[1], c[0], s['lat'], s['lon'])
-            if dist <= WX_KM and (best is None or dist < best[0]): best = (dist, w)
-        d.append(best[1] if best else '?')
+            key = (dist, next((n for n, x in enumerate(WX_ORD) if x in w), len(WX_ORD)))
+            if dist <= WX_KM and (best is None or key < best[:2]): best = (*key, w)
+        d.append(best[2] if best else '?')
+        own = {w for k, s, w in cand if w and i in home.get(k, ())}   # tumanning BARCHA stansiyalaridagi hodisalar
+        if not own and best and best[2]: own = {best[2]}   # oʻz stansiyasida hodisa yoʻq: asosiy qiymat bilan bir xil
+        da.append(sorted(own, key=lambda w: (next((n for n, x in enumerate(WX_ORD) if x in w), len(WX_ORD)), w)))
         v = -1
         if not best and P and ts and P[i].get('cc'):
             try: v = int(round(min(100, max(0, lerp(ts, P[i]['cc'], now.timestamp())))))
             except Exception: v = -1
         cc.append(v)
-    return dict(t=iso(now), d=d, cc=cc)
+    return dict(t=iso(now), d=d, cc=cc, all=da)
 
 SYN_DIAG = dict(req=0, ogimet=0, ncei=0, pgk=0, empty=[], heads=[])
 
