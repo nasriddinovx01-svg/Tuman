@@ -10,14 +10,10 @@ on:
         description: 'Daryo/koʻl maʼlumotini (data/water.json) qaytadan yaratish'
         type: boolean
         default: false
-      rivers_url:
-        description: 'HydroRIVERS (Asia, shapefile .zip) uchun toʻgʻridan-toʻgʻri havola (ixtiyoriy)'
-        type: string
-        default: ''
-      lakes_url:
-        description: 'HydroLAKES (poligonlar, shapefile .zip) uchun toʻgʻridan-toʻgʻri havola (ixtiyoriy)'
-        type: string
-        default: ''
+      rebuild_terrain:
+        description: 'Relyefni (data/terrain.json) qaytadan hisoblash'
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -39,27 +35,16 @@ jobs:
           key: private-${{ github.run_id }}
           restore-keys: private-
 
-      # Daryo, koʻl va suv omborlari: data/water.json yoʻq boʻlsa AVTOMATIK yaratiladi (bir marta, keyin commit qilinadi).
-      # Qoʻlda qayta yaratish: Run workflow -> rebuild_water. Kanallar uchun ixtiyoriy data/water_extra.geojson ham olinadi.
-      - name: Daryo va koʻllar (HydroRIVERS + HydroLAKES) -> data/water.json
+      # Daryo, koʻl, kanal: OpenStreetMap (Overpass). data/water.json yoʻq boʻlsa yaratiladi, keyin commit qilinadi.
+      - name: Daryo va koʻllar (OpenStreetMap) -> data/water.json
         if: ${{ hashFiles('data/water.json') == '' || inputs.rebuild_water }}
         timeout-minutes: 30
         continue-on-error: true
-        env:
-          RIV_URL: ${{ inputs.rivers_url }}
-          LAK_URL: ${{ inputs.lakes_url }}
-        run: |
-          mkdir -p /tmp/w data && cd /tmp/w
-          dl() { out=$1; shift; for u in "$@"; do [ -z "$u" ] && continue; echo "yuklanmoqda: $u"; curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o "$out" "$u" && return 0; done; return 1; }
-          dl r.zip "$RIV_URL" https://data.hydrosheds.org/file/HydroRIVERS/HydroRIVERS_v10_as_shp.zip || { echo "::warning::HydroRIVERS yuklanmadi (Run workflow -> rivers_url ga havola bering)"; exit 0; }
-          dl l.zip "$LAK_URL" https://data.hydrosheds.org/file/hydrolakes/HydroLAKES_polys_v10_shp.zip https://97dc600d3ccc765f840c-d5a4231de41cd7a15e06ac00b0bcc552.ssl.cf5.rackcdn.com/HydroLAKES_polys_v10_shp.zip || echo "::warning::HydroLAKES yuklanmadi: faqat daryolar bilan davom etiladi"
-          unzip -q -o r.zip -d r; [ -f l.zip ] && unzip -q -o l.zip -d l
-          RS=$(find "$PWD/r" -name '*.shp' | head -1); LS=$(find "$PWD/l" -name '*.shp' 2>/dev/null | head -1)
-          ARGS="--rivers $RS"; [ -n "$LS" ] && ARGS="$ARGS --lakes $LS"
-          cd "$GITHUB_WORKSPACE"; [ -f data/water_extra.geojson ] && ARGS="$ARGS --extra data/water_extra.geojson"
-          [ -f data/districts.json ] && ARGS="$ARGS --districts data/districts.json"   # faqat tumanlar atrofi: fayl kichik chiqadi
-          python scripts/prep_water.py $ARGS --out data/water.json || exit 0
-          ls -la data/water.json
+        run: python scripts/prep_water.py
+
+      - name: Eski relyefni oʻchirish (qayta hisoblash uchun)
+        if: ${{ inputs.rebuild_terrain }}
+        run: rm -f data/terrain.json
 
       # Bir martalik: model keshi va verify.csv endi .private da; repodagi eskisini kuzatuvdan chiqaramiz (fayl yangilanmaydi).
       - name: Eski kesh fayllarini repodan chiqarish
