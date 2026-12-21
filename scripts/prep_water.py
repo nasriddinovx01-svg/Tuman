@@ -7,25 +7,32 @@ import json, math, os, shutil, sys, time, urllib.parse, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'data', 'water.json')
 S, W, N, E = 36.8, 55.8, 45.8, 73.4            # Oʻzbekiston va chegara atrofi
-STEP = 3.0                                     # soʻrov katagi, gradus
+STEP = 1.5                                     # soʻrov katagi, gradus
 CACHE = os.path.join(ROOT, '.private', 'osm_tiles')   # yuklangan kataklar: keyingi yurish qolganidan davom etadi
-BUDGET = 1500                                  # s: bir yurishdagi vaqt chegarasi
+BUDGET = int(os.environ.get('WATER_BUDGET', '3000'))   # s: bir yurishdagi vaqt chegarasi
 SERVERS = ('https://overpass-api.de/api/interpreter',
+           'https://overpass.private.coffee/api/interpreter',
+           'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
            'https://overpass.kumi.systems/api/interpreter')
+FAILS = dict.fromkeys(SERVERS, 0)              # ketma-ket xatolar soni
 RIVER_Q, CANAL_W, MIN_LAKE_KM2 = 50.0, 0.4, 0.5   # OSM da suv sarfi yoʻq: taxminiy qiymatlar
 
-def overpass(query, tries=2):
+def overpass(query, deadline):
+    """Eng kam xato bergan serverdan boshlab, har biriga bir marta urinadi."""
     body = urllib.parse.urlencode({'data': query}).encode()
-    for t in range(tries):
-        for url in SERVERS:
-            try:
-                req = urllib.request.Request(url, body, {'User-Agent': 'meteo-kuzatuv-fog/1.0'})
-                with urllib.request.urlopen(req, timeout=240) as r: j = json.load(r)
-                if 'runtime error' in j.get('remark', ''): raise RuntimeError(j['remark'])
-                return j['elements']
-            except Exception as ex:
-                print(f'  {url}: {ex}', file=sys.stderr)
-        time.sleep(20 * (t + 1))
+    for url in sorted(SERVERS, key=FAILS.get):
+        left = deadline - time.time()
+        if left <= 0: break
+        try:
+            req = urllib.request.Request(url, body, {'User-Agent': 'meteo-kuzatuv-fog/1.0', 'Accept': '*/*'})
+            with urllib.request.urlopen(req, timeout=min(120, left)) as r: j = json.load(r)
+            if 'runtime error' in j.get('remark', ''): raise RuntimeError(j['remark'])
+            FAILS[url] = 0
+            return j['elements']
+        except Exception as ex:
+            FAILS[url] += 1
+            print(f'  {url}: {ex}', file=sys.stderr, flush=True)
+            time.sleep(5)
     return None
 
 def line(geom):
@@ -97,9 +104,9 @@ def fetch_box(s, w, n, e, deadline, depth=0):
     els = None
     if not started:
         box = f'({s},{w},{n},{e})'
-        print('katak', box, file=sys.stderr)
-        els = overpass(f'[out:json][timeout:180];(way["waterway"~"^(river|canal)$"]{box};'
-                       f'way["natural"="water"]{box};relation["natural"="water"]{box};);out geom;')
+        print('katak', box, file=sys.stderr, flush=True)
+        els = overpass(f'[out:json][timeout:90];(way["waterway"~"^(river|canal)$"]{box};'
+                       f'way["natural"="water"]{box};relation["natural"="water"]{box};);out geom;', deadline)
         time.sleep(5)
     if els is None:
         if depth >= 2: return None
