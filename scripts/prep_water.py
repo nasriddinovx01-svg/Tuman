@@ -2,17 +2,19 @@
 """OpenStreetMap (Overpass API) -> data/water.json (daryo, koʻl, suv ombori, kanal).
 Bir marta ishga tushiriladi: python prep_water.py
 Maʼlumot: © OpenStreetMap hissadorlari (ODbL)."""
-import json, math, os, sys, time, urllib.parse, urllib.request
+import json, math, os, shutil, sys, time, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'data', 'water.json')
 S, W, N, E = 36.8, 55.8, 45.8, 73.4            # Oʻzbekiston va chegara atrofi
 STEP = 3.0                                     # soʻrov katagi, gradus
+CACHE = os.path.join(ROOT, '.private', 'osm_tiles')   # yuklangan kataklar: keyingi yurish qolganidan davom etadi
+BUDGET = 1500                                  # s: bir yurishdagi vaqt chegarasi
 SERVERS = ('https://overpass-api.de/api/interpreter',
            'https://overpass.kumi.systems/api/interpreter')
 RIVER_Q, CANAL_W, MIN_LAKE_KM2 = 50.0, 0.4, 0.5   # OSM da suv sarfi yoʻq: taxminiy qiymatlar
 
-def overpass(query, tries=3):
+def overpass(query, tries=2):
     body = urllib.parse.urlencode({'data': query}).encode()
     for t in range(tries):
         for url in SERVERS:
@@ -23,8 +25,8 @@ def overpass(query, tries=3):
                 return j['elements']
             except Exception as ex:
                 print(f'  {url}: {ex}', file=sys.stderr)
-        time.sleep(30 * (t + 1))
-    sys.exit('Overpass javob bermadi; water.json oʻzgartirilmadi')
+        time.sleep(20 * (t + 1))
+    return None
 
 def line(geom):
     return [(round(p['lon'], 4), round(p['lat'], 4)) for p in geom if p]
@@ -83,19 +85,45 @@ def extra_geojson():
         out += [dict(c=[p[:2] for p in q], w=w, poly=t.endswith('Polygon'), src='geojson') for q in parts]
     return out
 
+def fetch_box(s, w, n, e, deadline, depth=0):
+    """Katak elementlari yoki None. Olinmasa 4 boʻlakka boʻlinadi; har boʻlak keshga yoziladi."""
+    fp = os.path.join(CACHE, f'{s:.3f}_{w:.3f}_{n:.3f}_{e:.3f}.json')
+    if os.path.exists(fp):
+        with open(fp, encoding='utf-8') as f: return json.load(f)
+    ym, xm = (s + n) / 2, (w + e) / 2
+    quads = [(s, w, ym, xm), (s, xm, ym, e), (ym, w, n, xm), (ym, xm, n, e)]
+    started = any(os.path.exists(os.path.join(CACHE, '%.3f_%.3f_%.3f_%.3f.json' % q)) for q in quads)
+    if time.time() > deadline: return None
+    els = None
+    if not started:
+        box = f'({s},{w},{n},{e})'
+        print('katak', box, file=sys.stderr)
+        els = overpass(f'[out:json][timeout:180];(way["waterway"~"^(river|canal)$"]{box};'
+                       f'way["natural"="water"]{box};relation["natural"="water"]{box};);out geom;')
+        time.sleep(5)
+    if els is None:
+        if depth >= 2: return None
+        parts = [fetch_box(*q, deadline, depth + 1) for q in quads]
+        if any(p is None for p in parts): return None
+        els = [x for p in parts for x in p]
+    with open(fp + '.tmp', 'w', encoding='utf-8') as f: json.dump(els, f, separators=(',', ':'))
+    os.replace(fp + '.tmp', fp)
+    return els
+
 def main():
-    seen = {}
+    os.makedirs(CACHE, exist_ok=True)
+    seen, missing, deadline = {}, 0, time.time() + BUDGET
     lat = S
     while lat < N:
         lon = W
         while lon < E:
-            box = f'({lat},{lon},{min(lat + STEP, N)},{min(lon + STEP, E)})'
-            q = (f'[out:json][timeout:180];(way["waterway"~"^(river|canal)$"]{box};'
-                 f'way["natural"="water"]{box};relation["natural"="water"]{box};);out geom;')
-            print('katak', box, file=sys.stderr)
-            for e in overpass(q): seen[(e['type'], e['id'])] = e
-            time.sleep(5); lon += STEP
+            els = fetch_box(lat, lon, min(lat + STEP, N), min(lon + STEP, E), deadline)
+            if els is None: missing += 1
+            else:
+                for x in els: seen[(x['type'], x['id'])] = x
+            lon += STEP
         lat += STEP
+    if missing: sys.exit(f'{missing} ta katak olinmadi; yuklanganlari saqlandi, keyingi yurishda davom etadi')
     rivers, lakes, canals = parse(seen.values())
     if not rivers or not lakes: sys.exit('Natija shubhali (daryo yoki koʻl yoʻq); water.json oʻzgartirilmadi')
     manual = []
@@ -105,6 +133,7 @@ def main():
     with open(OUT + '.tmp', 'w', encoding='utf-8') as f:
         json.dump(dict(rivers=rivers, lakes=lakes, extra=manual + extra_geojson() + canals), f, separators=(',', ':'))
     os.replace(OUT + '.tmp', OUT)
+    shutil.rmtree(CACHE, ignore_errors=True)   # keyingi rebuild yangidan yuklaydi
     print(f'{OUT}: daryo {len(rivers)}, koʻl {len(lakes)}, kanal {len(canals)}', file=sys.stderr)
 
 if __name__ == '__main__':
